@@ -1,6 +1,6 @@
 import { analyzeVideo } from './analyze.mjs';
 import { pickTarget } from '../shared/tracker.mjs';
-import { FORMATS, FPS, buildCameraPath, detectClimb, toRenderPlan } from '../shared/camera.mjs';
+import { FORMATS, buildCameraPath, detectClimb, toRenderPlan } from '../shared/camera.mjs';
 import { detectBeats, snapToBeat, beatLength } from '../shared/beats.mjs';
 
 const api = window.api;
@@ -19,6 +19,7 @@ const state = {
   activeId: null,
   view: 'result',
   format: 'reels',
+  fps: 'auto', // 'auto' | 30 | 60
   smooth: 60,
   shake: 35,
   zoom: 50,
@@ -247,12 +248,20 @@ function updateButtons() {
 }
 
 // ---------------------------------------------------------------- camera path
-function cameraPath(clip, formatKey = state.format) {
+// Frames per second of the exported video. "자동" keeps 60 for sources shot at 50 fps or more.
+const sourceFps = (clip) => (clip.meta && clip.meta.fps >= 50 ? 60 : 30);
+function exportFps(clips) {
+  if (state.fps !== 'auto') return state.fps;
+  return clips.some((c) => c && sourceFps(c) === 60) ? 60 : 30;
+}
+
+function cameraPath(clip, fps = exportFps([clip]), formatKey = state.format) {
   const f = FORMATS[formatKey];
-  const key = [formatKey, state.smooth, state.shake, state.zoom, clip.targetId, clip.duration].join('|');
+  const key = [fps, formatKey, state.smooth, state.shake, state.zoom, clip.targetId, clip.duration].join('|');
   if (clip.pathCache && clip.pathCache.key === key) return clip.pathCache.path;
   const path = buildCameraPath(targetSamples(clip), {
     duration: clip.duration,
+    fps,
     srcW: clip.meta.width,
     srcH: clip.meta.height,
     outW: f.w,
@@ -290,7 +299,8 @@ function loadActive() {
 function updateStageInfo() {
   const clip = activeClip();
   const f = FORMATS[state.format];
-  $('formatHint').textContent = `${f.w}×${f.h}, H.264 MP4, 30fps로 저장됩니다.` + (f.safe ? ' 릴스 화면의 버튼과 글에 가려지는 부분을 안전 영역으로 표시합니다.' : '');
+  const fpsNote = state.fps === 'auto' ? (clip && clip.meta ? `${exportFps([clip])}fps` : '원본에 맞춘 30 또는 60fps') : `${state.fps}fps`;
+  $('formatHint').textContent = `${f.w}×${f.h}, H.264 MP4, ${fpsNote}로 저장됩니다.` + (f.safe ? ' 릴스 화면의 버튼과 글에 가려지는 부분을 안전 영역으로 표시합니다.' : '');
   $('safeToggleWrap').classList.toggle('hidden', !f.safe || state.view !== 'result');
   $('sourceTip').classList.toggle('hidden', !(state.view === 'source' && clip && clip.status === 'ready'));
   canvas.classList.toggle('pick', state.view === 'source');
@@ -365,7 +375,7 @@ function draw() {
   if (state.view === 'result' && ready) {
     fitCanvas(f.w / f.h);
     const path = cameraPath(clip);
-    const i = clamp(Math.round(video.currentTime * FPS), 0, path.n - 1);
+    const i = clamp(Math.round(video.currentTime * path.fps), 0, path.n - 1);
     const sh = path.z[i] * vh;
     const sw = sh * (f.w / f.h) * ((clip.meta.width / clip.meta.height) / (vw / vh));
     const sx = clamp(path.cx[i] * vw - sw / 2, 0, vw - sw);
@@ -393,7 +403,7 @@ function drawSourceOverlay(clip, f) {
   const t = video.currentTime;
   const dpr = devicePixelRatio;
   const path = cameraPath(clip);
-  const i = clamp(Math.round(t * FPS), 0, path.n - 1);
+  const i = clamp(Math.round(t * path.fps), 0, path.n - 1);
   const ch = path.z[i] * h;
   const cw = path.z[i] * path.wOverZ * w;
   const cx = path.cx[i] * w - cw / 2;
@@ -556,14 +566,15 @@ function labelPng(text, f) {
   return c.toDataURL('image/png');
 }
 
-function buildClipJob(clip, label) {
+function buildClipJob(clip, label, fps) {
   const f = FORMATS[state.format];
   const duration = clipLength(clip);
-  const plan = toRenderPlan(cameraPath(clip), { srcW: clip.meta.width, srcH: clip.meta.height, outW: f.w, outH: f.h, start: clip.trim.start, duration });
+  const plan = toRenderPlan(cameraPath(clip, fps), { srcW: clip.meta.width, srcH: clip.meta.height, outW: f.w, outH: f.h, start: clip.trim.start, duration });
   return {
     src: clip.file,
     hasAudio: clip.meta.hasAudio,
     start: clip.trim.start,
+    fps,
     duration: plan.duration,
     precrop: plan.precrop,
     scale0: plan.scale0,
@@ -602,7 +613,7 @@ async function exportClips(clips) {
   let last = null;
   for (const [i, clip] of clips.entries()) {
     const text = clips.length > 1 ? `내보내는 중 (${i + 1}/${clips.length}) · ${clip.name}` : `내보내는 중 · ${clip.name}`;
-    const r = await runJob(text, { outName: `${stem(clip.name)} - ${suffix()}.mp4`, clips: [buildClipJob(clip, null)], music: musicJob() });
+    const r = await runJob(text, { outName: `${stem(clip.name)} - ${suffix()}.mp4`, clips: [buildClipJob(clip, null, exportFps([clip]))], music: musicJob() });
     if (r.canceled) break;
     if (r.ok) {
       done++;
@@ -618,7 +629,8 @@ async function exportClips(clips) {
 }
 
 async function exportCompilation(clips) {
-  const jobs = clips.map((clip, i) => buildClipJob(clip, state.labels ? `시도 ${i + 1}/${clips.length}` : null));
+  const fps = exportFps(clips);
+  const jobs = clips.map((clip, i) => buildClipJob(clip, state.labels ? `시도 ${i + 1}/${clips.length}` : null, fps));
   const r = await runJob(`시도 ${clips.length}개를 한 편으로 만드는 중`, { outName: `시도 모음 ${clips.length}개 - ${suffix()}.mp4`, clips: jobs, music: musicJob() });
   endJob();
   if (r.ok) toast('시도 모음 영상을 저장했습니다.', { file: r.outFile });
@@ -652,6 +664,14 @@ function wire() {
     if (!b) return;
     state.format = b.dataset.format;
     for (const x of $('formats').children) x.classList.toggle('active', x === b);
+    updateStageInfo();
+  };
+
+  $('fpsMode').onclick = (e) => {
+    const v = e.target.dataset.fps;
+    if (!v) return;
+    state.fps = v === 'auto' ? 'auto' : Number(v);
+    for (const b of $('fpsMode').children) b.classList.toggle('active', b === e.target);
     updateStageInfo();
   };
 

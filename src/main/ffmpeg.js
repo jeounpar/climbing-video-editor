@@ -80,7 +80,7 @@ async function decodePcm(file, sampleRate, maxSeconds) {
 }
 
 const esc = (p) => p.replace(/\\/g, '/').replace(/:/g, '\\:').replace(/'/g, "\\'");
-const VIDEO_OUT = ['-c:v', 'libx264', '-preset', 'medium', '-crf', '18', '-pix_fmt', 'yuv420p', '-r', '30', '-profile:v', 'high', '-level', '4.2'];
+const videoOut = (fps) => ['-c:v', 'libx264', '-preset', 'medium', '-crf', '18', '-pix_fmt', 'yuv420p', '-r', String(fps), '-profile:v', 'high', '-level', '4.2'];
 const AUDIO_OUT = ['-c:a', 'aac', '-b:a', '192k', '-ar', '48000', '-ac', '2'];
 
 function musicChain(music, inputIndex, duration, label) {
@@ -93,12 +93,13 @@ function musicChain(music, inputIndex, duration, label) {
 //         cmdFile, labelFile, originalVolume, music?: { file, offset, volume }, outFile }
 function renderClip(clip, onProgress, onChild) {
   const { precrop: pc, scale0, crop0, outW, outH, duration } = clip;
+  const fps = clip.fps === 60 ? 60 : 30;
   const args = ['-nostdin', '-y', '-ss', clip.start.toFixed(3), '-t', (duration + 0.5).toFixed(3), '-i', clip.src];
   let next = 1;
   let labelIdx = -1;
   let musicIdx = -1;
   if (clip.labelFile) {
-    args.push('-loop', '1', '-t', '2.4', '-i', clip.labelFile);
+    args.push('-loop', '1', '-framerate', String(fps), '-t', '2.4', '-i', clip.labelFile);
     labelIdx = next++;
   }
   if (clip.music) {
@@ -107,7 +108,7 @@ function renderClip(clip, onProgress, onChild) {
   }
   const graph = [];
   let v =
-    `[0:v]fps=30,setpts=PTS-STARTPTS,crop=${pc.w}:${pc.h}:${pc.x}:${pc.y},sendcmd=f='${esc(clip.cmdFile)}',` +
+    `[0:v]fps=${fps},setpts=PTS-STARTPTS,crop=${pc.w}:${pc.h}:${pc.x}:${pc.y},sendcmd=f='${esc(clip.cmdFile)}',` +
     `scale@s=${scale0.w}:${scale0.h}:flags=bicubic,crop@c=${outW}:${outH}:${crop0.x}:${crop0.y},setsar=1`;
   if (labelIdx >= 0) {
     graph.push(v + '[base]');
@@ -127,7 +128,7 @@ function renderClip(clip, onProgress, onChild) {
   } else {
     graph.push(`[orig]atrim=duration=${d}[a]`);
   }
-  args.push('-filter_complex', graph.join(';'), '-map', '[v]', '-map', '[a]', '-t', d, ...VIDEO_OUT, ...AUDIO_OUT, '-movflags', '+faststart', clip.outFile);
+  args.push('-filter_complex', graph.join(';'), '-map', '[v]', '-map', '[a]', '-t', d, ...videoOut(fps), ...AUDIO_OUT, '-movflags', '+faststart', clip.outFile);
   return run(FFMPEG, args, {
     onChild,
     onStderr: (s) => {

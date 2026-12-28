@@ -30,6 +30,7 @@ module.exports = async ({ win, app, allow }) => {
       const music = path.resolve(process.env.E2E_MUSIC);
       console.log('music', JSON.stringify(await js(`(async () => { const s = window.__climbcut.state; const m = await window.api.loadMusic(${JSON.stringify(music)}); const { detectBeats } = await import('../shared/beats.mjs'); s.music = { file: ${JSON.stringify(music)}, name: m.name, duration: m.duration, grid: detectBeats(m.pcm, m.sampleRate) }; return { bpm: s.music.grid && s.music.grid.bpm, first: s.music.grid && s.music.grid.first }; })()`)));
     }
+    if (process.env.E2E_FPS) await js(`document.querySelector('[data-fps="${process.env.E2E_FPS}"]').click()`);
     const t0 = Date.now();
     await js(`window.__climbcut.exportClips([window.__climbcut.state.clips[0]])`);
     console.log('single export ms', Date.now() - t0);

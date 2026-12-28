@@ -1,7 +1,7 @@
 {
   "name": "climbing-video-editor",
   "productName": "Climb Cut",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Auto-edits climbing videos for Instagram Reels and posts, fully on your computer",
   "main": "src/main/main.js",
   "license": "MIT",
@@ -42,7 +42,7 @@
         }
       ],
       "category": "public.app-category.video",
-      "identity": null
+      "identity": "-"
     },
     "win": {
       "target": [
@@ -57,7 +57,8 @@
     "nsis": {
       "oneClick": true,
       "perMachine": false
-    }
+    },
+    "artifactName": "Climb-Cut-${version}-${os}-${arch}.${ext}"
   },
   "dependencies": {
     "@mediapipe/tasks-vision": "^1.5.0",
