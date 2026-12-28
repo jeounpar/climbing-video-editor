@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; worker-src 'self' blob:" />
+    <title>Climb Cut</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <div id="app">
+      <aside class="panel library">
+        <header class="panel-head">
+          <div class="brand"><span class="brand-mark"></span>Climb Cut</div>
+          <button id="addBtn" class="btn small">영상 추가</button>
+        </header>
+        <div id="clipList" class="clip-list"></div>
+        <div id="libraryEmpty" class="library-empty">
+          <p>클라이밍 영상을 여기로 끌어다 놓으세요.</p>
+          <p class="muted">여러 개를 한 번에 넣어도 됩니다.</p>
+        </div>
+        <footer class="library-foot">
+          <label class="check"><input type="checkbox" id="checkAll" /><span>전체 선택</span></label>
+          <span id="selectedCount" class="muted"></span>
+        </footer>
+      </aside>
+
+      <main class="stage">
+        <div class="stage-top">
+          <div class="segmented" id="viewMode" role="tablist">
+            <button data-view="result" class="active">결과 화면</button>
+            <button data-view="source">원본 · 대상 선택</button>
+          </div>
+          <div class="stage-info" id="stageInfo"></div>
+          <label class="check" id="safeToggleWrap"><input type="checkbox" id="safeToggle" checked /><span>안전 영역</span></label>
+        </div>
+        <div class="viewport" id="viewport">
+          <canvas id="canvas"></canvas>
+          <div id="dropHint" class="drop-hint">
+            <div class="drop-card">
+              <div class="drop-icon"></div>
+              <h2>클라이밍 영상을 넣어 주세요</h2>
+              <p>등반자를 찾아 따라가는 화면으로 자동 편집합니다.<br />모든 처리는 이 컴퓨터 안에서 이루어집니다.</p>
+              <button id="addBtn2" class="btn primary">영상 고르기</button>
+            </div>
+          </div>
+          <div id="busy" class="busy hidden">
+            <div class="busy-card">
+              <div id="busyText">분석 중</div>
+              <div class="bar"><i id="busyBar"></i></div>
+            </div>
+          </div>
+          <div id="sourceTip" class="tip hidden">따라갈 사람을 클릭하세요</div>
+        </div>
+        <div class="transport">
+          <button id="playBtn" class="icon-btn" title="재생 / 정지 (Space)"><span class="play-icon"></span></button>
+          <span id="timeText" class="time">0:00 / 0:00</span>
+          <div class="timeline" id="timeline">
+            <div class="tl-track">
+              <div class="tl-range" id="tlRange"></div>
+              <div class="tl-handle start" id="tlStart" title="시작 지점"></div>
+              <div class="tl-handle end" id="tlEnd" title="끝 지점"></div>
+              <div class="tl-head" id="tlHead"></div>
+            </div>
+          </div>
+          <button id="autoCutBtn" class="btn small ghost" title="등반 구간을 다시 자동으로 잡습니다">등반 구간 자동</button>
+          <button id="fullCutBtn" class="btn small ghost" title="영상 전체를 사용합니다">전체</button>
+        </div>
+      </main>
+
+      <aside class="panel settings">
+        <section>
+          <h3>용도</h3>
+          <div class="formats" id="formats">
+            <button data-format="reels" class="format active"><i class="ratio r916"></i><b>릴스</b><span>9:16</span></button>
+            <button data-format="post45" class="format"><i class="ratio r45"></i><b>게시물</b><span>4:5</span></button>
+            <button data-format="post34" class="format"><i class="ratio r34"></i><b>게시물</b><span>3:4</span></button>
+            <button data-format="square" class="format"><i class="ratio r11"></i><b>게시물</b><span>1:1</span></button>
+          </div>
+          <p class="hint" id="formatHint"></p>
+        </section>
+
+        <section>
+          <h3>카메라 느낌</h3>
+          <div class="presets" id="presets">
+            <button data-preset="calm">차분하게</button>
+            <button data-preset="natural" class="active">자연스럽게</button>
+            <button data-preset="lively">생동감 있게</button>
+          </div>
+          <label class="slider"><span>따라가는 부드러움</span><input type="range" id="smooth" min="0" max="100" value="60" /></label>
+          <label class="slider"><span>손으로 든 느낌</span><input type="range" id="shake" min="0" max="100" value="35" /></label>
+          <label class="slider"><span>줌</span><input type="range" id="zoom" min="0" max="100" value="50" /></label>
+        </section>
+
+        <section>
+          <h3>소리와 음악</h3>
+          <div class="music-row">
+            <button id="musicBtn" class="btn small">음악 고르기</button>
+            <span id="musicName" class="music-name muted">음악 없음</span>
+            <button id="musicClear" class="icon-x hidden" title="음악 빼기"></button>
+          </div>
+          <div id="musicOptions" class="hidden">
+            <p class="hint" id="bpmText"></p>
+            <label class="check"><input type="checkbox" id="beatSync" checked /><span>박자에 맞춰 자르기</span></label>
+            <label class="slider"><span>음악 시작 위치 <em id="musicOffsetText">0초</em></span><input type="range" id="musicOffset" min="0" max="100" value="0" /></label>
+            <label class="slider"><span>음악 크기</span><input type="range" id="musicVolume" min="0" max="100" value="80" /></label>
+          </div>
+          <label class="slider"><span>원본 소리 크기</span><input type="range" id="originalVolume" min="0" max="100" value="100" /></label>
+        </section>
+
+        <section>
+          <h3>시도 모아 보기</h3>
+          <label class="check"><input type="checkbox" id="labels" checked /><span>"시도 1/3" 표시 넣기</span></label>
+          <p class="hint">왼쪽 목록에서 고른 영상을 목록 순서대로 이어 붙여 한 편으로 만듭니다.</p>
+        </section>
+
+        <section class="export">
+          <div class="out-dir">
+            <span class="muted">저장 위치</span>
+            <button id="outDirBtn" class="link" title="저장 위치 바꾸기"></button>
+          </div>
+          <button id="exportOne" class="btn primary wide" disabled>이 영상 내보내기</button>
+          <button id="exportBatch" class="btn wide" disabled>선택한 영상 각각 내보내기</button>
+          <button id="exportCompile" class="btn wide" disabled>선택한 영상 모아서 한 편으로</button>
+        </section>
+      </aside>
+    </div>
+
+    <div id="jobBar" class="job-bar hidden">
+      <div class="job-text" id="jobText"></div>
+      <div class="bar"><i id="jobProgress"></i></div>
+      <button id="jobCancel" class="btn small ghost">취소</button>
+    </div>
+    <div id="toasts" class="toasts"></div>
+    <div id="dropVeil" class="drop-veil hidden"><div>여기에 놓으면 추가됩니다</div></div>
+
+    <script type="module" src="app.mjs"></script>
+  </body>
+</html>

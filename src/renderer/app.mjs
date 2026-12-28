@@ -1,0 +1,815 @@
+import { analyzeVideo } from './analyze.mjs';
+import { pickTarget } from '../shared/tracker.mjs';
+import { FORMATS, FPS, buildCameraPath, detectClimb, toRenderPlan } from '../shared/camera.mjs';
+import { detectBeats, snapToBeat, beatLength } from '../shared/beats.mjs';
+
+const api = window.api;
+const $ = (id) => document.getElementById(id);
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+const fmtTime = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+
+const PRESETS = {
+  calm: { smooth: 85, shake: 10, zoom: 40 },
+  natural: { smooth: 60, shake: 35, zoom: 50 },
+  lively: { smooth: 30, shake: 65, zoom: 62 },
+};
+
+const state = {
+  clips: [],
+  activeId: null,
+  view: 'result',
+  format: 'reels',
+  smooth: 60,
+  shake: 35,
+  zoom: 50,
+  safe: true,
+  labels: true,
+  originalVolume: 100,
+  music: null, // { file, name, duration, grid, url }
+  musicOffset: 0,
+  musicVolume: 80,
+  beatSync: true,
+  outDir: '',
+  job: null,
+};
+
+const video = document.createElement('video');
+video.playsInline = true;
+video.preload = 'auto';
+const audio = new Audio();
+const canvas = $('canvas');
+const ctx = canvas.getContext('2d');
+
+const activeClip = () => state.clips.find((c) => c.id === state.activeId) || null;
+const readyClips = () => state.clips.filter((c) => c.status === 'ready');
+const checkedClips = () => readyClips().filter((c) => c.checked);
+
+// ---------------------------------------------------------------- toasts
+function toast(text, { error = false, file = null } = {}) {
+  const el = document.createElement('div');
+  el.className = 'toast' + (error ? ' err' : '');
+  const p = document.createElement('p');
+  p.textContent = text;
+  el.append(p);
+  if (file) {
+    const b = document.createElement('button');
+    b.className = 'btn small';
+    b.textContent = '폴더 열기';
+    b.onclick = () => api.showInFolder(file);
+    el.append(b);
+  }
+  $('toasts').append(el);
+  setTimeout(() => el.remove(), error ? 12000 : 9000);
+}
+
+// ---------------------------------------------------------------- library
+let nextId = 1;
+const queue = [];
+let working = false;
+
+async function addFiles(files) {
+  for (const file of files) {
+    if (!(await api.isVideo(file))) continue;
+    if (state.clips.some((c) => c.file === file)) continue;
+    const clip = {
+      id: nextId++,
+      file,
+      name: file.split(/[\\/]/).pop(),
+      status: 'waiting',
+      progress: 0,
+      checked: true,
+      meta: null,
+      proxyUrl: null,
+      tracks: [],
+      targetId: null,
+      trim: { start: 0, end: 0 },
+      thumb: null,
+      pathCache: null,
+    };
+    state.clips.push(clip);
+    queue.push(clip);
+    if (!state.activeId) state.activeId = clip.id;
+  }
+  renderLibrary();
+  pump();
+}
+
+async function pump() {
+  if (working) return;
+  working = true;
+  while (queue.length) {
+    const clip = queue.shift();
+    if (!state.clips.includes(clip)) continue;
+    try {
+      clip.status = 'preparing';
+      renderLibrary();
+      const prep = await api.prepareVideo({ id: clip.id, file: clip.file });
+      if (!prep.meta.hasVideo) throw new Error('영상이 들어 있지 않은 파일입니다');
+      clip.meta = prep.meta;
+      clip.proxyUrl = api.mediaUrl(prep.proxy);
+      clip.status = 'analyzing';
+      clip.progress = 0;
+      renderLibrary();
+      if (clip.id === state.activeId) loadActive();
+      clip.abort = new AbortController();
+      const result = await analyzeVideo(clip.proxyUrl, {
+        signal: clip.abort.signal,
+        onProgress: (p) => {
+          clip.progress = p;
+          updateClipRow(clip);
+        },
+      });
+      clip.tracks = result.tracks;
+      clip.thumb = result.thumb;
+      clip.staticCamera = result.staticCamera;
+      clip.duration = Math.min(result.duration, clip.meta.duration || result.duration);
+      const target = pickTarget(clip.tracks, clip.duration);
+      clip.targetId = target ? target.id : null;
+      autoCut(clip);
+      clip.status = 'ready';
+    } catch (err) {
+      if (err.name === 'AbortError') continue;
+      clip.status = 'error';
+      clip.error = String(err.message || err).split('\n')[0].slice(0, 120);
+    }
+    renderLibrary();
+    if (clip.id === state.activeId) loadActive();
+  }
+  working = false;
+}
+
+const targetSamples = (clip) => {
+  const tr = clip.tracks.find((t) => t.id === clip.targetId);
+  return tr ? tr.samples : [];
+};
+
+function autoCut(clip) {
+  const climb = detectClimb(targetSamples(clip), clip.duration);
+  clip.trim = { start: climb.start, end: climb.end };
+  clip.climbFound = climb.found;
+}
+
+function statusText(clip) {
+  switch (clip.status) {
+    case 'waiting': return ['대기 중', ''];
+    case 'preparing': return ['불러오는 중', ''];
+    case 'analyzing': return ['등반자 찾는 중', ''];
+    case 'ready': return clip.exported ? ['내보냄', 'ok'] : clip.targetId ? [`준비됨 · ${fmtTime(clip.trim.end - clip.trim.start)}`, ''] : ['사람을 찾지 못함 · 가운데 고정', 'err'];
+    default: return [clip.error || '오류', 'err'];
+  }
+}
+
+function updateClipRow(clip) {
+  const row = document.querySelector(`.clip[data-id="${clip.id}"]`);
+  if (!row) return;
+  const [text, cls] = statusText(clip);
+  const st = row.querySelector('.state');
+  st.textContent = text;
+  st.className = 'state ' + cls;
+  const mini = row.querySelector('.mini');
+  const busy = clip.status === 'preparing' || clip.status === 'analyzing';
+  mini.classList.toggle('hidden', !busy);
+  mini.firstChild.style.width = `${Math.round(clip.progress * 100)}%`;
+  if (clip.thumb) row.querySelector('.thumb').style.backgroundImage = `url(${clip.thumb})`;
+}
+
+function renderLibrary() {
+  const list = $('clipList');
+  list.textContent = '';
+  for (const clip of state.clips) {
+    const row = document.createElement('div');
+    row.className = 'clip' + (clip.id === state.activeId ? ' active' : '');
+    row.dataset.id = clip.id;
+    const cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.checked = clip.checked;
+    cb.title = '내보낼 영상으로 선택';
+    cb.onclick = (e) => e.stopPropagation();
+    cb.onchange = () => {
+      clip.checked = cb.checked;
+      updateButtons();
+    };
+    const thumb = document.createElement('div');
+    thumb.className = 'thumb';
+    const body = document.createElement('div');
+    const name = document.createElement('div');
+    name.className = 'name';
+    name.textContent = clip.name;
+    name.title = clip.name;
+    const st = document.createElement('div');
+    st.className = 'state';
+    const mini = document.createElement('div');
+    mini.className = 'mini';
+    mini.append(document.createElement('i'));
+    body.append(name, st, mini);
+    const rm = document.createElement('button');
+    rm.className = 'remove';
+    rm.textContent = '×';
+    rm.title = '목록에서 빼기';
+    rm.onclick = (e) => {
+      e.stopPropagation();
+      removeClip(clip);
+    };
+    row.append(cb, thumb, body, rm);
+    row.onclick = () => {
+      state.activeId = clip.id;
+      renderLibrary();
+      loadActive();
+    };
+    list.append(row);
+    updateClipRow(clip);
+  }
+  $('libraryEmpty').classList.toggle('hidden', state.clips.length > 0);
+  $('dropHint').classList.toggle('hidden', state.clips.length > 0);
+  document.querySelector('.stage').classList.toggle('empty', state.clips.length === 0);
+  updateButtons();
+}
+
+function removeClip(clip) {
+  if (clip.abort) clip.abort.abort();
+  state.clips = state.clips.filter((c) => c !== clip);
+  if (state.activeId === clip.id) state.activeId = state.clips[0] ? state.clips[0].id : null;
+  renderLibrary();
+  loadActive();
+}
+
+function updateButtons() {
+  const clip = activeClip();
+  const idle = !state.job;
+  const n = checkedClips().length;
+  $('exportOne').disabled = !(idle && clip && clip.status === 'ready');
+  $('exportBatch').disabled = !(idle && n >= 1);
+  $('exportBatch').textContent = n > 1 ? `선택한 ${n}개 각각 내보내기` : '선택한 영상 각각 내보내기';
+  $('exportCompile').disabled = !(idle && n >= 2);
+  $('exportCompile').textContent = n >= 2 ? `선택한 ${n}개 모아서 한 편으로` : '선택한 영상 모아서 한 편으로';
+  $('selectedCount').textContent = state.clips.length ? `${state.clips.filter((c) => c.checked).length} / ${state.clips.length}` : '';
+  $('checkAll').checked = state.clips.length > 0 && state.clips.every((c) => c.checked);
+}
+
+// ---------------------------------------------------------------- camera path
+function cameraPath(clip, formatKey = state.format) {
+  const f = FORMATS[formatKey];
+  const key = [formatKey, state.smooth, state.shake, state.zoom, clip.targetId, clip.duration].join('|');
+  if (clip.pathCache && clip.pathCache.key === key) return clip.pathCache.path;
+  const path = buildCameraPath(targetSamples(clip), {
+    duration: clip.duration,
+    srcW: clip.meta.width,
+    srcH: clip.meta.height,
+    outW: f.w,
+    outH: f.h,
+    smooth: state.smooth / 100,
+    shake: state.shake / 100,
+    zoom: state.zoom / 100,
+  });
+  clip.pathCache = { key, path };
+  return path;
+}
+
+// ---------------------------------------------------------------- preview
+function loadActive() {
+  const clip = activeClip();
+  video.pause();
+  audio.pause();
+  if (!clip || !clip.proxyUrl) {
+    video.removeAttribute('src');
+    video.load();
+  } else if (video.dataset.id !== String(clip.id)) {
+    video.dataset.id = String(clip.id);
+    video.src = clip.proxyUrl;
+    video.currentTime = clip.status === 'ready' ? clip.trim.start : 0;
+  } else if (clip.status === 'ready') {
+    video.currentTime = clip.trim.start;
+  }
+  if (!clip) delete video.dataset.id;
+  const busy = clip && clip.status !== 'ready' && clip.status !== 'error';
+  $('busy').classList.toggle('hidden', !busy);
+  updateStageInfo();
+  updateButtons();
+}
+
+function updateStageInfo() {
+  const clip = activeClip();
+  const f = FORMATS[state.format];
+  $('formatHint').textContent = `${f.w}×${f.h}, H.264 MP4, 30fps로 저장됩니다.` + (f.safe ? ' 릴스 화면의 버튼과 글에 가려지는 부분을 안전 영역으로 표시합니다.' : '');
+  $('safeToggleWrap').classList.toggle('hidden', !f.safe || state.view !== 'result');
+  $('sourceTip').classList.toggle('hidden', !(state.view === 'source' && clip && clip.status === 'ready'));
+  canvas.classList.toggle('pick', state.view === 'source');
+  if (!clip || !clip.meta) {
+    $('stageInfo').textContent = '';
+    return;
+  }
+  const parts = [`${clip.meta.width}×${clip.meta.height}`, fmtTime(clip.meta.duration)];
+  if (clip.status === 'ready' && !clip.climbFound) parts.push('등반 구간을 자동으로 찾지 못해 전체를 사용합니다');
+  if (clip.meta.hdr) parts.push('HDR 영상은 색이 다소 옅게 나올 수 있습니다');
+  $('stageInfo').textContent = parts.join(' · ');
+}
+
+function fitCanvas(aspect) {
+  const vp = $('viewport').getBoundingClientRect();
+  const maxW = vp.width - 36;
+  const maxH = vp.height - 14;
+  let h = maxH;
+  let w = h * aspect;
+  if (w > maxW) {
+    w = maxW;
+    h = w / aspect;
+  }
+  const dpr = window.devicePixelRatio || 1;
+  const cw = Math.max(2, Math.round(w * dpr));
+  const ch = Math.max(2, Math.round(h * dpr));
+  if (canvas.width !== cw || canvas.height !== ch) {
+    canvas.width = cw;
+    canvas.height = ch;
+    canvas.style.width = `${Math.round(w)}px`;
+    canvas.style.height = `${Math.round(h)}px`;
+  }
+}
+
+function drawSafeZone(safe) {
+  const { width: w, height: h } = canvas;
+  const top = safe.top * h;
+  const bottom = safe.bottom * h;
+  const side = safe.left * w;
+  ctx.fillStyle = 'rgba(0,0,0,0.38)';
+  ctx.fillRect(0, 0, w, top);
+  ctx.fillRect(0, h - bottom, w, bottom);
+  ctx.fillRect(0, top, side, h - top - bottom);
+  ctx.fillRect(w - side, top, side, h - top - bottom);
+  ctx.strokeStyle = 'rgba(255,255,255,0.7)';
+  ctx.setLineDash([6 * devicePixelRatio, 5 * devicePixelRatio]);
+  ctx.lineWidth = devicePixelRatio;
+  ctx.strokeRect(side, top, w - 2 * side, h - top - bottom);
+  ctx.setLineDash([]);
+  ctx.fillStyle = 'rgba(255,255,255,0.75)';
+  ctx.font = `${11 * devicePixelRatio}px sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.fillText('계정 이름 · 설명 · 버튼에 가려지는 부분', w / 2, h - bottom / 2);
+}
+
+function draw() {
+  requestAnimationFrame(draw);
+  const clip = activeClip();
+  if (!clip || !clip.meta || video.readyState < 2) return;
+  const f = FORMATS[state.format];
+  const vw = video.videoWidth;
+  const vh = video.videoHeight;
+  const ready = clip.status === 'ready';
+
+  if (ready && !video.paused) {
+    if (video.currentTime >= clip.trim.end - 0.02 || video.currentTime < clip.trim.start - 0.3) {
+      video.currentTime = clip.trim.start;
+      syncAudio(clip);
+    }
+  }
+
+  if (state.view === 'result' && ready) {
+    fitCanvas(f.w / f.h);
+    const path = cameraPath(clip);
+    const i = clamp(Math.round(video.currentTime * FPS), 0, path.n - 1);
+    const sh = path.z[i] * vh;
+    const sw = sh * (f.w / f.h) * ((clip.meta.width / clip.meta.height) / (vw / vh));
+    const sx = clamp(path.cx[i] * vw - sw / 2, 0, vw - sw);
+    const sy = clamp(path.cy[i] * vh - sh / 2, 0, vh - sh);
+    ctx.drawImage(video, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
+    if (f.safe && state.safe) drawSafeZone(f.safe);
+  } else {
+    fitCanvas(vw / vh);
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    if (ready) drawSourceOverlay(clip, f);
+  }
+  updateTransport(clip);
+}
+
+function boxAt(track, t) {
+  const s = track.samples;
+  if (t < s[0].t - 0.3 || t > s[s.length - 1].t + 0.3) return null;
+  let best = s[0];
+  for (const a of s) if (Math.abs(a.t - t) < Math.abs(best.t - t)) best = a;
+  return Math.abs(best.t - t) < 0.6 ? best : null;
+}
+
+function drawSourceOverlay(clip, f) {
+  const { width: w, height: h } = canvas;
+  const t = video.currentTime;
+  const dpr = devicePixelRatio;
+  const path = cameraPath(clip);
+  const i = clamp(Math.round(t * FPS), 0, path.n - 1);
+  const ch = path.z[i] * h;
+  const cw = path.z[i] * path.wOverZ * w;
+  const cx = path.cx[i] * w - cw / 2;
+  const cy = path.cy[i] * h - ch / 2;
+  ctx.fillStyle = 'rgba(0,0,0,0.5)';
+  ctx.beginPath();
+  ctx.rect(0, 0, w, h);
+  ctx.rect(cx, cy, cw, ch);
+  ctx.fill('evenodd');
+  ctx.strokeStyle = '#fff';
+  ctx.lineWidth = 1.5 * dpr;
+  ctx.strokeRect(cx, cy, cw, ch);
+  for (const tr of clip.tracks) {
+    const b = boxAt(tr, t);
+    if (!b) continue;
+    const isTarget = tr.id === clip.targetId;
+    ctx.strokeStyle = isTarget ? '#ff7a45' : 'rgba(255,255,255,0.55)';
+    ctx.lineWidth = (isTarget ? 2.5 : 1.2) * dpr;
+    ctx.strokeRect((b.x - b.w / 2) * w, (b.y - b.h / 2) * h, b.w * w, b.h * h);
+  }
+}
+
+// ---------------------------------------------------------------- transport
+function updateTransport(clip) {
+  const d = clip.duration || video.duration || 1;
+  const pct = (v) => `${(clamp(v / d, 0, 1) * 100).toFixed(2)}%`;
+  $('tlHead').style.left = pct(video.currentTime);
+  if (clip.status === 'ready') {
+    $('tlStart').style.left = pct(clip.trim.start);
+    $('tlEnd').style.left = pct(clip.trim.end);
+    $('tlRange').style.left = pct(clip.trim.start);
+    $('tlRange').style.width = pct(clip.trim.end - clip.trim.start);
+    $('timeText').textContent = `${fmtTime(Math.max(0, video.currentTime - clip.trim.start))} / ${fmtTime(clip.trim.end - clip.trim.start)}`;
+  }
+  $('playBtn').classList.toggle('playing', !video.paused);
+}
+
+function syncAudio(clip) {
+  video.volume = state.originalVolume / 100;
+  if (!state.music) return;
+  audio.volume = state.musicVolume / 100;
+  const t = musicStart() + Math.max(0, video.currentTime - clip.trim.start);
+  if (t < state.music.duration) {
+    audio.currentTime = t;
+    if (!video.paused) audio.play().catch(() => {});
+  } else {
+    audio.pause();
+  }
+}
+
+function togglePlay() {
+  const clip = activeClip();
+  if (!clip || clip.status !== 'ready') return;
+  if (video.paused) {
+    if (video.currentTime >= clip.trim.end - 0.05 || video.currentTime < clip.trim.start) video.currentTime = clip.trim.start;
+    video.play().catch(() => {});
+    syncAudio(clip);
+  } else {
+    video.pause();
+    audio.pause();
+  }
+}
+
+function setupTimeline() {
+  const tl = $('timeline');
+  let drag = null;
+  const timeAt = (e) => {
+    const clip = activeClip();
+    const r = tl.getBoundingClientRect();
+    return clamp((e.clientX - r.left) / r.width, 0, 1) * (clip.duration || 0);
+  };
+  tl.addEventListener('pointerdown', (e) => {
+    const clip = activeClip();
+    if (!clip || clip.status !== 'ready') return;
+    drag = e.target.id === 'tlStart' ? 'start' : e.target.id === 'tlEnd' ? 'end' : 'seek';
+    tl.setPointerCapture(e.pointerId);
+    video.pause();
+    audio.pause();
+    move(e);
+  });
+  const move = (e) => {
+    const clip = activeClip();
+    if (!drag || !clip) return;
+    const t = timeAt(e);
+    if (drag === 'start') {
+      clip.trim.start = clamp(t, 0, clip.trim.end - 1);
+      video.currentTime = clip.trim.start;
+    } else if (drag === 'end') {
+      clip.trim.end = clamp(t, clip.trim.start + 1, clip.duration);
+      video.currentTime = Math.max(clip.trim.start, clip.trim.end - 0.05);
+    } else {
+      video.currentTime = t;
+    }
+    if (drag !== 'seek') updateClipRow(clip);
+  };
+  tl.addEventListener('pointermove', move);
+  tl.addEventListener('pointerup', () => (drag = null));
+  tl.addEventListener('pointercancel', () => (drag = null));
+}
+
+// ---------------------------------------------------------------- music
+const musicStart = () => (state.music ? (state.beatSync ? snapToBeat(state.music.grid, state.musicOffset) : state.musicOffset) : 0);
+
+async function chooseMusic() {
+  const file = await api.pickMusic();
+  if (!file) return;
+  $('musicName').textContent = '박자 분석 중…';
+  try {
+    const m = await api.loadMusic(file);
+    const grid = detectBeats(m.pcm, m.sampleRate);
+    state.music = { file, name: m.name, duration: m.duration, grid };
+    state.musicOffset = 0;
+    audio.src = api.mediaUrl(file);
+  } catch (err) {
+    state.music = null;
+    toast('음악 파일을 읽지 못했습니다.', { error: true });
+  }
+  renderMusic();
+}
+
+function renderMusic() {
+  const m = state.music;
+  $('musicName').textContent = m ? m.name : '음악 없음';
+  $('musicName').classList.toggle('set', !!m);
+  $('musicClear').classList.toggle('hidden', !m);
+  $('musicOptions').classList.toggle('hidden', !m);
+  if (!m) return;
+  $('bpmText').textContent = m.grid ? `빠르기 약 ${m.grid.bpm} BPM. 영상 길이와 장면 전환을 박자에 맞춥니다.` : '박자를 찾지 못해 박자 맞춤 없이 음악만 넣습니다.';
+  $('beatSync').disabled = !m.grid;
+  $('musicOffset').max = String(Math.max(0, Math.floor(m.duration - 5)));
+  $('musicOffset').value = String(state.musicOffset);
+  $('musicOffsetText').textContent = `${Math.round(state.musicOffset)}초`;
+}
+
+// ---------------------------------------------------------------- export
+function clipLength(clip) {
+  const wanted = clip.trim.end - clip.trim.start;
+  const room = clip.duration - clip.trim.start;
+  return state.music && state.beatSync ? beatLength(state.music.grid, wanted, room) : wanted;
+}
+
+function labelPng(text, f) {
+  const c = document.createElement('canvas');
+  c.width = f.w;
+  c.height = f.h;
+  const x = c.getContext('2d');
+  x.font = '600 46px "Pretendard", "Segoe UI", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif';
+  const padX = 30;
+  const w = x.measureText(text).width + padX * 2;
+  const h = 84;
+  const left = f.w * 0.07;
+  const top = f.h * (f.safe ? f.safe.top + 0.015 : 0.045);
+  x.fillStyle = 'rgba(0,0,0,0.55)';
+  x.beginPath();
+  x.roundRect(left, top, w, h, 42);
+  x.fill();
+  x.fillStyle = '#fff';
+  x.textBaseline = 'middle';
+  x.fillText(text, left + padX, top + h / 2 + 3);
+  return c.toDataURL('image/png');
+}
+
+function buildClipJob(clip, label) {
+  const f = FORMATS[state.format];
+  const duration = clipLength(clip);
+  const plan = toRenderPlan(cameraPath(clip), { srcW: clip.meta.width, srcH: clip.meta.height, outW: f.w, outH: f.h, start: clip.trim.start, duration });
+  return {
+    src: clip.file,
+    hasAudio: clip.meta.hasAudio,
+    start: clip.trim.start,
+    duration: plan.duration,
+    precrop: plan.precrop,
+    scale0: plan.scale0,
+    crop0: plan.crop0,
+    commands: plan.commands,
+    outW: f.w,
+    outH: f.h,
+    originalVolume: state.originalVolume / 100,
+    labelPng: label ? labelPng(label, f) : null,
+  };
+}
+
+const musicJob = () => (state.music ? { file: state.music.file, offset: musicStart(), volume: state.musicVolume / 100 } : null);
+const stem = (name) => name.replace(/\.[^.]+$/, '');
+const suffix = () => (state.format === 'reels' ? '릴스' : `게시물 ${FORMATS[state.format].ratio.replace(':', 'x')}`);
+
+async function runJob(text, job) {
+  const jobId = `j${Date.now().toString(36)}`;
+  state.job = { id: jobId };
+  $('jobText').textContent = text;
+  $('jobProgress').style.width = '0%';
+  $('jobBar').classList.remove('hidden');
+  updateButtons();
+  const result = await api.exportJob({ ...job, jobId, outDir: state.outDir });
+  return result;
+}
+
+function endJob() {
+  state.job = null;
+  $('jobBar').classList.add('hidden');
+  updateButtons();
+}
+
+async function exportClips(clips) {
+  let done = 0;
+  let last = null;
+  for (const [i, clip] of clips.entries()) {
+    const text = clips.length > 1 ? `내보내는 중 (${i + 1}/${clips.length}) · ${clip.name}` : `내보내는 중 · ${clip.name}`;
+    const r = await runJob(text, { outName: `${stem(clip.name)} - ${suffix()}.mp4`, clips: [buildClipJob(clip, null)], music: musicJob() });
+    if (r.canceled) break;
+    if (r.ok) {
+      done++;
+      last = r.outFile;
+      clip.exported = true;
+      updateClipRow(clip);
+    } else {
+      toast(`${clip.name} 내보내기에 실패했습니다. ${r.error || ''}`, { error: true });
+    }
+  }
+  endJob();
+  if (done) toast(done > 1 ? `영상 ${done}개를 저장했습니다.` : '영상을 저장했습니다.', { file: last });
+}
+
+async function exportCompilation(clips) {
+  const jobs = clips.map((clip, i) => buildClipJob(clip, state.labels ? `시도 ${i + 1}/${clips.length}` : null));
+  const r = await runJob(`시도 ${clips.length}개를 한 편으로 만드는 중`, { outName: `시도 모음 ${clips.length}개 - ${suffix()}.mp4`, clips: jobs, music: musicJob() });
+  endJob();
+  if (r.ok) toast('시도 모음 영상을 저장했습니다.', { file: r.outFile });
+  else if (!r.canceled) toast(`시도 모음 만들기에 실패했습니다. ${r.error || ''}`, { error: true });
+}
+
+// ---------------------------------------------------------------- wiring
+function setPresetActive() {
+  for (const b of $('presets').children) {
+    const p = PRESETS[b.dataset.preset];
+    b.classList.toggle('active', p.smooth === state.smooth && p.shake === state.shake && p.zoom === state.zoom);
+  }
+}
+
+function wire() {
+  const pick = async () => addFiles(await api.pickVideos());
+  $('addBtn').onclick = pick;
+  $('addBtn2').onclick = pick;
+
+  $('viewMode').onclick = (e) => {
+    const v = e.target.dataset.view;
+    if (!v) return;
+    state.view = v;
+    for (const b of $('viewMode').children) b.classList.toggle('active', b.dataset.view === v);
+    updateStageInfo();
+  };
+  $('safeToggle').onchange = (e) => (state.safe = e.target.checked);
+
+  $('formats').onclick = (e) => {
+    const b = e.target.closest('[data-format]');
+    if (!b) return;
+    state.format = b.dataset.format;
+    for (const x of $('formats').children) x.classList.toggle('active', x === b);
+    updateStageInfo();
+  };
+
+  $('presets').onclick = (e) => {
+    const p = PRESETS[e.target.dataset.preset];
+    if (!p) return;
+    Object.assign(state, p);
+    for (const k of ['smooth', 'shake', 'zoom']) $(k).value = String(state[k]);
+    setPresetActive();
+  };
+  for (const k of ['smooth', 'shake', 'zoom']) {
+    $(k).oninput = (e) => {
+      state[k] = Number(e.target.value);
+      setPresetActive();
+    };
+  }
+
+  $('musicBtn').onclick = chooseMusic;
+  $('musicClear').onclick = () => {
+    state.music = null;
+    audio.pause();
+    audio.removeAttribute('src');
+    renderMusic();
+  };
+  $('beatSync').onchange = (e) => (state.beatSync = e.target.checked);
+  $('musicOffset').oninput = (e) => {
+    state.musicOffset = Number(e.target.value);
+    $('musicOffsetText').textContent = `${Math.round(state.musicOffset)}초`;
+    const clip = activeClip();
+    if (clip && !video.paused) syncAudio(clip);
+  };
+  $('musicVolume').oninput = (e) => {
+    state.musicVolume = Number(e.target.value);
+    audio.volume = state.musicVolume / 100;
+  };
+  $('originalVolume').oninput = (e) => {
+    state.originalVolume = Number(e.target.value);
+    video.volume = state.originalVolume / 100;
+  };
+  $('labels').onchange = (e) => (state.labels = e.target.checked);
+
+  $('checkAll').onchange = (e) => {
+    for (const c of state.clips) c.checked = e.target.checked;
+    renderLibrary();
+  };
+
+  $('playBtn').onclick = togglePlay;
+  $('autoCutBtn').onclick = () => {
+    const clip = activeClip();
+    if (!clip || clip.status !== 'ready') return;
+    autoCut(clip);
+    video.currentTime = clip.trim.start;
+    updateClipRow(clip);
+    updateStageInfo();
+  };
+  $('fullCutBtn').onclick = () => {
+    const clip = activeClip();
+    if (!clip || clip.status !== 'ready') return;
+    clip.trim = { start: 0, end: clip.duration };
+    updateClipRow(clip);
+  };
+
+  canvas.addEventListener('click', (e) => {
+    const clip = activeClip();
+    if (state.view !== 'source' || !clip || clip.status !== 'ready') return;
+    const r = canvas.getBoundingClientRect();
+    const x = (e.clientX - r.left) / r.width;
+    const y = (e.clientY - r.top) / r.height;
+    let best = null;
+    let bestD = Infinity;
+    for (const tr of clip.tracks) {
+      const b = boxAt(tr, video.currentTime);
+      if (!b) continue;
+      const inside = Math.abs(x - b.x) <= b.w / 2 + 0.02 && Math.abs(y - b.y) <= b.h / 2 + 0.02;
+      const d = Math.hypot(x - b.x, y - b.y);
+      if (inside && d < bestD) {
+        bestD = d;
+        best = tr;
+      }
+    }
+    if (best && best.id !== clip.targetId) {
+      clip.targetId = best.id;
+      autoCut(clip);
+      updateClipRow(clip);
+      updateStageInfo();
+    }
+  });
+
+  $('outDirBtn').onclick = async () => {
+    const dir = await api.pickFolder();
+    if (dir) {
+      state.outDir = dir;
+      $('outDirBtn').textContent = dir;
+    }
+  };
+  $('exportOne').onclick = () => exportClips([activeClip()]);
+  $('exportBatch').onclick = () => exportClips(checkedClips());
+  $('exportCompile').onclick = () => exportCompilation(checkedClips());
+  $('jobCancel').onclick = () => state.job && api.cancelExport(state.job.id);
+
+  api.onProgress(({ id, stage, p }) => {
+    if (stage === 'export' && state.job && state.job.id === id) {
+      $('jobProgress').style.width = `${Math.round(p * 100)}%`;
+    } else if (stage === 'proxy') {
+      const clip = state.clips.find((c) => c.id === id);
+      if (clip) {
+        clip.progress = p;
+        updateClipRow(clip);
+        if (clip.id === state.activeId) $('busyBar').style.width = `${Math.round(p * 100)}%`;
+      }
+    }
+  });
+  setInterval(() => {
+    const clip = activeClip();
+    if (!clip || clip.status === 'ready' || clip.status === 'error') return;
+    $('busyText').textContent = clip.status === 'analyzing' ? '등반자를 찾는 중' : clip.status === 'preparing' ? '영상을 불러오는 중' : '차례를 기다리는 중';
+    $('busyBar').style.width = `${Math.round(clip.progress * 100)}%`;
+  }, 200);
+
+  window.addEventListener('keydown', (e) => {
+    if (e.code === 'Space' && !/INPUT|BUTTON/.test(document.activeElement.tagName)) {
+      e.preventDefault();
+      togglePlay();
+    }
+  });
+
+  let depth = 0;
+  window.addEventListener('dragenter', (e) => {
+    e.preventDefault();
+    depth++;
+    $('dropVeil').classList.remove('hidden');
+  });
+  window.addEventListener('dragleave', () => {
+    if (--depth <= 0) {
+      depth = 0;
+      $('dropVeil').classList.add('hidden');
+    }
+  });
+  window.addEventListener('dragover', (e) => e.preventDefault());
+  window.addEventListener('drop', (e) => {
+    e.preventDefault();
+    depth = 0;
+    $('dropVeil').classList.add('hidden');
+    addFiles([...e.dataTransfer.files].map((f) => api.pathForFile(f)).filter(Boolean));
+  });
+}
+
+async function init() {
+  wire();
+  setupTimeline();
+  state.outDir = await api.defaultOutDir();
+  $('outDirBtn').textContent = state.outDir;
+  renderLibrary();
+  renderMusic();
+  updateStageInfo();
+  requestAnimationFrame(draw);
+  // Test hook: lets automated checks drive the app without the file dialog.
+  window.__climbcut = { state, addFiles, exportClips, exportCompilation, checkedClips };
+}
+
+init();

@@ -1,0 +1,33 @@
+<!doctype html><meta charset="utf-8"><title>dev analyze</title>
+<script type="module">
+import { analyzeVideo } from './analyze.mjs';
+import { pickTarget } from '../shared/tracker.mjs';
+const url = new URLSearchParams(location.search).get('v');
+try {
+  const t0 = performance.now();
+  const r = await analyzeVideo(url);
+  r.ms = performance.now() - t0;
+  const target = pickTarget(r.tracks, r.duration);
+  r.targetId = target && target.id;
+  const v = document.createElement('video'); v.muted = true; v.src = url;
+  await new Promise((res) => (v.onloadeddata = res));
+  const N = 12, cw = 240, ch = Math.round(240 * r.height / r.width);
+  const c = document.createElement('canvas'); c.width = cw * 6; c.height = ch * 2;
+  const x = c.getContext('2d'); x.lineWidth = 2; x.font = '14px sans-serif';
+  for (let i = 0; i < N; i++) {
+    const t = (i + 0.5) / N * r.duration;
+    await new Promise((res) => { v.onseeked = res; v.currentTime = t; });
+    const ox = (i % 6) * cw, oy = Math.floor(i / 6) * ch;
+    x.drawImage(v, ox, oy, cw, ch);
+    for (const tr of r.tracks) {
+      const s = tr.samples.reduce((a, b) => Math.abs(b.t - t) < Math.abs(a.t - t) ? b : a);
+      if (Math.abs(s.t - t) > 0.3) continue;
+      x.strokeStyle = tr.id === r.targetId ? '#0f0' : '#f0f';
+      x.strokeRect(ox + (s.x - s.w / 2) * cw, oy + (s.y - s.h / 2) * ch, s.w * cw, s.h * ch);
+      x.fillStyle = x.strokeStyle; x.fillText(tr.id + (s.motion ? 'm' : ''), ox + (s.x - s.w / 2) * cw, oy + (s.y - s.h / 2) * ch - 3);
+    }
+  }
+  r.sheet = c.toDataURL('image/jpeg', 0.8);
+  window.devResult(JSON.stringify(r));
+} catch (e) { window.devResult(JSON.stringify({ error: String(e && e.stack || e) })); }
+</script>

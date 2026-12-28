@@ -1,0 +1,49 @@
+// Dev check: CLIMBCUT_DEV_SCRIPT=scripts/dev/e2e.js E2E_OUT=<dir> E2E_VIDEOS=a.mp4;b.mp4 [E2E_MUSIC=x.wav] electron .
+// Drives the real window: loads clips, waits for analysis, saves screenshots, exports.
+const fs = require('node:fs');
+const path = require('node:path');
+module.exports = async ({ win, app, allow }) => {
+  const out = path.resolve(process.env.E2E_OUT);
+  const videos = process.env.E2E_VIDEOS.split(';').map((p) => path.resolve(p));
+  const js = (code) => win.webContents.executeJavaScript(code, true);
+  const shot = async (name) => fs.writeFileSync(path.join(out, name + '.png'), (await win.webContents.capturePage()).toPNG());
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  try {
+    await sleep(1500); await shot('0-empty');
+    await js(`window.__climbcut.state.outDir = ${JSON.stringify(out)}; window.__climbcut.addFiles(${JSON.stringify(videos)})`);
+    await sleep(2500);
+    await shot('1-analyzing');
+    for (;;) {
+      const st = await js(`window.__climbcut.state.clips.map(c => c.status + (c.error ? ':' + c.error : ''))`);
+      if (st.every((s) => s === 'ready' || s.startsWith('error'))) { console.log('status', st); break; }
+      await sleep(1000);
+    }
+    console.log('clips', JSON.stringify(await js(`window.__climbcut.state.clips.map(c => ({ n: c.name, target: c.targetId, tracks: c.tracks.length, trim: c.trim, found: c.climbFound, d: c.duration }))`)));
+    await js(`document.getElementById('playBtn').click()`);
+    await sleep(1500);
+    await shot('2-result');
+    await js(`document.querySelector('[data-view=source]').click()`);
+    await sleep(600);
+    await shot('3-source'); console.log('view', await js(`window.__climbcut.state.view + ' ' + document.querySelector('[data-view=source]').className`));
+    await js(`document.getElementById('playBtn').click(); document.querySelector('[data-view=result]').click()`);
+    if (process.env.E2E_MUSIC) {
+      const music = path.resolve(process.env.E2E_MUSIC);
+      console.log('music', JSON.stringify(await js(`(async () => { const s = window.__climbcut.state; const m = await window.api.loadMusic(${JSON.stringify(music)}); const { detectBeats } = await import('../shared/beats.mjs'); s.music = { file: ${JSON.stringify(music)}, name: m.name, duration: m.duration, grid: detectBeats(m.pcm, m.sampleRate) }; return { bpm: s.music.grid && s.music.grid.bpm, first: s.music.grid && s.music.grid.first }; })()`)));
+    }
+    const t0 = Date.now();
+    await js(`window.__climbcut.exportClips([window.__climbcut.state.clips[0]])`);
+    console.log('single export ms', Date.now() - t0);
+    if (videos.length > 1) {
+      await js(`document.querySelector('[data-format=post45]').click()`);
+      const t1 = Date.now();
+      await js(`window.__climbcut.exportCompilation(window.__climbcut.checkedClips())`);
+      console.log('compilation ms', Date.now() - t1);
+    }
+    await sleep(300);
+    await shot('4-done');
+    console.log('toasts', JSON.stringify(await js(`[...document.querySelectorAll('.toast p')].map(p => p.textContent)`)));
+  } catch (e) {
+    console.log('E2E ERROR', e);
+  }
+  app.quit();
+};

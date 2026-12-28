@@ -1,0 +1,36 @@
+<!doctype html><meta charset="utf-8"><title>dev mask</title>
+<script type="module">
+import { _debug } from './analyze.mjs';
+const { MW, grabSmall, medianBackground, motionBlobs } = _debug;
+const url = new URLSearchParams(location.search).get('v');
+try {
+  const v = document.createElement('video'); v.muted = true; v.src = url;
+  await new Promise((res) => (v.onloadeddata = res));
+  const seek = (t) => new Promise((res) => { v.onseeked = res; v.currentTime = t; });
+  const mh = Math.round(MW * v.videoHeight / v.videoWidth);
+  const small = document.createElement('canvas'); small.width = MW; small.height = mh;
+  const sctx = small.getContext('2d', { willReadFrequently: true });
+  const frames = [];
+  for (let i = 0; i < 31; i++) { await seek((i + 0.5) / 31 * (v.duration - 0.1)); frames.push(grabSmall(sctx, v, mh)); }
+  const bg = medianBackground(frames, mh);
+  const N = 12, cw = 240, ch = Math.round(cw * mh / MW);
+  const c = document.createElement('canvas'); c.width = cw * 6; c.height = ch * 2;
+  const x = c.getContext('2d'); x.imageSmoothingEnabled = false;
+  for (let i = 0; i < N; i++) {
+    await seek((i + 0.5) / N * v.duration);
+    const ox = (i % 6) * cw, oy = Math.floor(i / 6) * ch;
+    const d = grabSmall(sctx, v, mh);
+    const img = sctx.createImageData(MW, mh);
+    for (let p = 0, k = 0; p < MW * mh; p++, k += 4) {
+      const diff = Math.abs(d[k] - bg[k]) + Math.abs(d[k + 1] - bg[k + 1]) + Math.abs(d[k + 2] - bg[k + 2]);
+      const on = diff > 70;
+      img.data[k] = on ? 255 : d[k] * 0.5; img.data[k + 1] = on ? 0 : d[k + 1] * 0.5; img.data[k + 2] = on ? 0 : d[k + 2] * 0.5; img.data[k + 3] = 255;
+    }
+    sctx.putImageData(img, 0, 0);
+    x.drawImage(small, ox, oy, cw, ch);
+    x.strokeStyle = '#0f0'; x.lineWidth = 2;
+    for (const b of motionBlobs(d, bg, mh) || []) x.strokeRect(ox + (b.x - b.w / 2) * cw, oy + (b.y - b.h / 2) * ch, b.w * cw, b.h * ch);
+  }
+  window.devResult(JSON.stringify({ sheet: c.toDataURL('image/png'), tracks: [] }));
+} catch (e) { window.devResult(JSON.stringify({ error: String(e && e.stack || e) })); }
+</script>

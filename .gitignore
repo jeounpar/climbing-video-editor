@@ -1,0 +1,16 @@
+node_modules/
+dist/
+out/
+samples/
+models/*.tflite
+*.mp4
+*.mov
+*.mkv
+*.avi
+*.mp3
+*.wav
+*.m4a
+.env*
+*.log
+.DS_Store
+Thumbs.db
