@@ -9,8 +9,8 @@
     "postinstall": "node scripts/fetch-models.mjs",
     "start": "electron .",
     "test": "node --test",
-    "dist:win": "electron-builder --win",
-    "dist:mac": "electron-builder --mac",
+    "dist:win": "electron-builder --win --publish never",
+    "dist:mac": "electron-builder --mac --publish never",
     "pack": "electron-builder --dir"
   },
   "build": {
