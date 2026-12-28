@@ -16,7 +16,7 @@ jobs:
         include:
           - os: windows-latest
             script: dist:win
-          - os: macos-14 # Apple Silicon
+          - os: macos-latest # Apple Silicon
             script: dist:mac
     runs-on: ${{ matrix.os }}
     steps:
