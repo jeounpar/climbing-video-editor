@@ -1,92 +1,99 @@
 # Climb Cut
 
-클라이밍 영상을 넣으면 등반자를 찾아 따라가는 화면으로 자동 편집해 주는 데스크톱 앱입니다.
-세워 두고 찍은 넓은 화면을, 누군가 손에 들고 등반자를 따라가며 찍은 것처럼 바꿔서 인스타그램 릴스나 게시물 크기로 내보냅니다.
-모든 처리는 내 컴퓨터 안에서 이루어지고 영상은 어디로도 올라가지 않습니다. Windows와 macOS(Apple Silicon)에서 동작하도록 만들었습니다.
+A desktop app that automatically edits climbing videos. Drop in a clip shot from a phone on a tripod, and Climb Cut finds the climber and turns the wide shot into footage that looks like someone followed them with a hand-held camera, sized for Instagram Reels or feed posts.
 
-## 바로 받아서 쓰기
+Everything runs on your own computer. Your videos are never uploaded anywhere. Works on Windows and macOS (Apple Silicon).
 
-[최신 버전 받기](https://github.com/jeounpar/climbing-video-editor/releases/latest) 페이지의 Assets에서 내 컴퓨터에 맞는 파일을 받으세요. 로그인은 필요 없습니다.
+## Download
 
-| 컴퓨터 | 받을 파일 |
+Get the installer for your computer from the [latest release](https://github.com/jeounpar/climbing-video-editor/releases/latest) (under **Assets**). No account needed.
+
+| Computer | File |
 | --- | --- |
-| Windows (64비트) | `Climb-Cut-버전-win-x64.exe` |
-| Mac (M1 이후 Apple Silicon) | `Climb-Cut-버전-mac-arm64.dmg` |
+| Windows (64-bit) | `Climb-Cut-<version>-win-x64.exe` |
+| Mac (Apple Silicon, M1 or later) | `Climb-Cut-<version>-mac-arm64.dmg` |
 
-**Windows**
+### Windows
 
-1. 받은 `.exe`를 실행하면 설치되고 바로 열립니다.
-2. "Windows의 PC 보호" 화면이 나오면 "추가 정보"를 누른 뒤 "실행"을 누르세요. 인증서로 서명하지 않은 앱이라서 나오는 안내입니다.
+1. Run the downloaded `.exe`. It installs and opens the app.
+2. If "Windows protected your PC" appears, click **More info**, then **Run anyway**. The warning shows because the app is not signed with a paid certificate.
 
-**Mac**
+### Mac
 
-1. 받은 `.dmg`를 열고 Climb Cut을 응용 프로그램 폴더로 끌어다 놓습니다.
-2. 처음 열 때 "열 수 없습니다"라는 경고가 나오면 시스템 설정 → 개인정보 보호 및 보안으로 가서 아래쪽의 "그래도 열기"를 누르세요. Apple에 등록하지 않은 앱이라서 나오는 경고입니다.
-3. "손상되었기 때문에 열 수 없습니다"라고 나오면 터미널에서 `xattr -cr "/Applications/Climb Cut.app"`을 실행한 뒤 다시 여세요.
+1. Open the downloaded `.dmg` and drag Climb Cut into the Applications folder.
+2. If macOS says the app cannot be opened, go to **System Settings → Privacy & Security**, scroll down, and click **Open Anyway**. The warning shows because the app is not registered with Apple.
+3. If macOS says the app "is damaged and can't be opened", run this in Terminal and open the app again:
 
-Mac 버전은 빌드까지만 확인했고, 실제 Mac에서 실행해 보지는 못했습니다. 안 되는 부분이 있으면 [이슈](https://github.com/jeounpar/climbing-video-editor/issues)로 알려 주세요. Intel Mac용 파일은 아직 없습니다.
+   ```
+   xattr -cr "/Applications/Climb Cut.app"
+   ```
 
-**사용 순서**
+The Mac version has been built but not yet run on a real Mac. If something does not work, please open an [issue](https://github.com/jeounpar/climbing-video-editor/issues). There is no build for Intel Macs yet.
 
-1. 클라이밍 영상을 창에 끌어다 놓습니다. 등반자를 찾는 데 영상 길이만큼 시간이 걸립니다.
-2. 오른쪽에서 용도(릴스 / 게시물)와 카메라 느낌을 고릅니다. 바꾸는 즉시 가운데 미리보기에 반영됩니다.
-3. 아래 타임라인의 손잡이로 쓸 구간을 고칩니다.
-4. "이 영상 내보내기"를 누르면 동영상 폴더의 `Climb Cut` 안에 저장됩니다.
+### How to use
 
-## 기능
+1. Drag climbing videos into the window. Finding the climber takes about as long as the video itself.
+2. Pick the format (Reels or post) and the camera feel on the right. Changes show up in the preview immediately.
+3. Adjust the section to keep with the handles on the timeline.
+4. Click the export button. The video is saved to a `Climb Cut` folder inside your Videos (Movies on Mac) folder.
 
-- **등반자 따라가기**: 등반자를 자동으로 찾아 부드럽게 따라가는 화면을 만듭니다. 다른 사람이 잡혔다면 "원본 · 대상 선택" 화면에서 따라갈 사람을 클릭해 바꿉니다.
-- **카메라 느낌**: 차분하게 / 자연스럽게 / 생동감 있게 중에서 고르거나, 따라가는 부드러움, 손으로 든 느낌, 줌을 직접 조절합니다.
-- **용도 선택**: 릴스 9:16 (1080×1920), 게시물 4:5 (1080×1350), 3:4 (1080×1440), 1:1 (1080×1080). H.264 MP4로 저장하고, 프레임은 자동(원본이 60프레임이면 60, 아니면 30) / 30 / 60 중에서 고릅니다.
-- **릴스 안전 영역**: 릴스 화면에서 계정 이름, 설명, 버튼에 가려지는 부분을 미리 보여 줍니다.
-- **등반 구간 자동 컷**: 발이 땅에서 떨어진 구간을 찾아 앞뒤를 잘라 냅니다. 타임라인 손잡이로 직접 고칠 수 있습니다.
-- **음악 박자 맞춤**: 음악의 빠르기를 분석해서 영상 길이와 장면 전환을 박자에 맞춥니다.
-- **일괄 처리**: 여러 영상을 한 번에 넣고 각각 내보냅니다.
-- **시도 모아 보기**: 고른 영상을 목록 순서대로 이어 붙여 한 편으로 만들고, "시도 1/3" 같은 표시를 넣습니다.
+The app's interface is in Korean.
 
-## 소스에서 실행
+## Features
 
-Node.js 20 이상이 필요합니다.
+- **Follow the climber**: finds the climber and builds a smooth camera move that follows them. If it picks the wrong person, switch to the source view and click the person to follow.
+- **Camera feel**: choose calm, natural, or lively, or set follow smoothness, hand-held sway, and zoom yourself.
+- **Formats**: Reels 9:16 (1080×1920), posts 4:5 (1080×1350), 3:4 (1080×1440), and 1:1 (1080×1080). Saved as H.264 MP4.
+- **Frame rate**: auto (60 fps when the source is 60 fps, otherwise 30), 30, or 60.
+- **Reels safe zone**: shows the parts of a reel that Instagram covers with the account name, caption, and buttons.
+- **Automatic trimming**: finds the part where the climber is off the ground and trims the rest. You can adjust it by hand.
+- **Beat sync**: analyzes the tempo of your music and fits clip lengths and cuts to the beat.
+- **Batch export**: add many videos and export each one in one go.
+- **Attempt compilation**: joins the selected videos in list order into one video, with an optional "attempt 1/3" label on each.
+
+## Run from source
+
+Requires Node.js 20 or later.
 
 ```
 npm install
 npm start
 ```
 
-`npm install`이 FFmpeg와 사람 인식 모델(약 7MB)을 함께 받습니다.
+`npm install` also downloads FFmpeg and the person-detection model (about 7 MB).
 
-## 설치 파일 만들기
-
-```
-npm run dist:win   # Windows에서: dist/ 에 설치 파일(.exe)
-npm run dist:mac   # Mac에서: dist/ 에 .dmg (Apple Silicon)
-```
-
-Mac 설치 파일은 Mac에서만 만들 수 있습니다. `v0.2.0` 같은 태그를 올리면 GitHub Actions가 Windows와 Mac 설치 파일을 만들어 릴리스에 올립니다.
-
-## 동작 방식
-
-1. FFmpeg로 가벼운 미리보기용 영상을 만듭니다.
-2. 카메라가 고정된 영상은 배경과 달라진 부분(움직이는 사람)을 따라갑니다. 그림자는 색으로 구분해서 뺍니다. 카메라가 움직이는 영상은 MediaPipe 사람 인식 모델로 따라갑니다.
-3. 가장 많이 움직이고 오래 보이는 사람을 등반자로 고릅니다.
-4. 등반자의 위치를 따라가되 작은 움직임은 무시하고, 스프링처럼 부드럽게 따라가는 가상 카메라 경로를 만듭니다. 여기에 손으로 든 듯한 느린 흔들림을 더합니다.
-5. FFmpeg가 그 경로대로 원본 영상을 잘라 확대하면서 최종 영상을 만듭니다.
-
-## 알려진 한계
-
-- 등반자 추적은 카메라를 세워 두고 찍은 영상에서 가장 잘 됩니다. 손에 들고 찍은 영상은 등반자가 작게 찍히면 놓칠 수 있습니다.
-- 줌은 원본 화질 안에서만 합니다. 화질이 낮은 영상은 확대하면 흐려집니다.
-- 박자 맞춤은 빠르기가 일정한 음악을 기준으로 합니다.
-- HDR로 찍은 영상은 색이 다소 옅게 나올 수 있습니다.
-- macOS 버전은 아직 실제 Mac에서 실행해 보지 못했습니다.
-
-## 개발
+## Build installers
 
 ```
-npm test                                   # 카메라 경로, 구간 찾기, 박자, 추적 단위 테스트
-npx electron scripts/dev/analyze.js <영상> <결과.json>   # 추적 결과와 확인용 그림 뽑기
+npm run dist:win   # on Windows: creates the .exe installer in dist/
+npm run dist:mac   # on a Mac: creates the Apple Silicon .dmg in dist/
 ```
 
-## 라이선스
+The Mac installer can only be built on a Mac. Pushing a tag such as `v0.2.0` makes GitHub Actions build both installers and attach them to a release.
 
-MIT. 사람 인식 모델(EfficientDet-Lite0)과 MediaPipe는 Apache-2.0, FFmpeg는 각 빌드의 라이선스를 따릅니다.
+## How it works
+
+1. FFmpeg makes a small preview copy of the video.
+2. For a still camera, the app compares each frame with a background picture of the scene and follows what moves. Shadows are told apart by color and ignored. For a moving camera, it follows people with a MediaPipe person-detection model.
+3. The person who covers the most wall and stays in view the longest is taken to be the climber.
+4. A virtual camera follows the climber: it ignores small movements, catches up like a damped spring, and adds a slow sway like a hand-held camera.
+5. FFmpeg crops and scales the original video along that path to produce the final video.
+
+## Known limitations
+
+- Tracking works best on videos shot from a camera that stands still. With a hand-held source, a climber who appears small can be lost.
+- Zoom stays within the quality of the source. Low-resolution videos get soft when zoomed in.
+- Beat sync assumes music with a steady tempo.
+- HDR videos can come out with slightly washed-out colors.
+- The macOS version has not been run on a real Mac yet.
+
+## Development
+
+```
+npm test                                                  # unit tests: camera path, trimming, beats, tracking
+npx electron scripts/dev/analyze.js <video> <result.json>  # dump tracking results and a check sheet
+```
+
+## License
+
+MIT. The person-detection model (EfficientDet-Lite0) and MediaPipe are Apache-2.0. FFmpeg is covered by the license of each bundled build.
