@@ -7,7 +7,7 @@ const { Readable } = require('node:stream');
 const ROOT = path.resolve(__dirname, '..', '..');
 const [video, out] = process.argv.slice(2).map((p) => path.resolve(p));
 protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }]);
-const types = { '.html': 'text/html', '.mjs': 'text/javascript', '.js': 'text/javascript', '.wasm': 'application/wasm', '.mp4': 'video/mp4' };
+const types = { '.html': 'text/html', '.mjs': 'text/javascript', '.js': 'text/javascript', '.wasm': 'application/wasm', '.mp4': 'video/mp4', '.onnx': 'application/octet-stream' };
 app.whenReady().then(() => {
   protocol.handle('app', (req) => {
     const u = new URL(req.url);
@@ -24,5 +24,5 @@ app.whenReady().then(() => {
   const win = new BrowserWindow({ show: false, webPreferences: { preload: path.join(__dirname, 'preload.js'), backgroundThrottling: false } });
   ipcMain.on('dev-result', (_e, json) => { const r = JSON.parse(json); if (r.sheet) { fs.writeFileSync(out.replace(/\.json$/, '.jpg'), Buffer.from(r.sheet.split(',')[1], 'base64')); delete r.sheet; } fs.writeFileSync(out, JSON.stringify(r)); app.quit(); });
   win.webContents.on('console-message', (_e, _l, msg) => console.log('[page]', msg));
-  win.loadURL('app://app/src/renderer/' + (process.env.DEV_PAGE || 'devtest') + '.html?v=' + encodeURIComponent('app://app/__media/v.mp4'));
+  win.loadURL('app://app/src/renderer/' + (process.env.DEV_PAGE || 'devtest') + '.html?v=' + encodeURIComponent('app://app/__media/v.mp4') + (process.env.FORCE_DETECTOR ? '&force=1' : ''));
 });

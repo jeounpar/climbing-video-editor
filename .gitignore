@@ -3,6 +3,7 @@ dist/
 out/
 samples/
 models/*.tflite
+models/*.onnx
 *.mp4
 *.mov
 *.mkv

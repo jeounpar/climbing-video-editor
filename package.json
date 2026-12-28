@@ -4,7 +4,7 @@
   "version": "0.2.0",
   "description": "Auto-edits climbing videos for Instagram Reels and posts, fully on your computer",
   "main": "src/main/main.js",
-  "license": "MIT",
+  "license": "AGPL-3.0-only",
   "scripts": {
     "postinstall": "node scripts/fetch-models.mjs",
     "start": "electron .",
@@ -26,7 +26,11 @@
       "package.json",
       "!node_modules/ffprobe-static/bin/**/*",
       "node_modules/ffprobe-static/bin/${platform}/${arch}/**/*",
-      "!node_modules/@mediapipe/tasks-vision/*.map"
+      "!node_modules/onnxruntime-web/dist/*",
+      "node_modules/onnxruntime-web/dist/ort.all.bundle.min.mjs",
+      "node_modules/onnxruntime-web/dist/ort.wasm.bundle.min.mjs",
+      "node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded*.mjs",
+      "node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded*.wasm"
     ],
     "asarUnpack": [
       "node_modules/ffmpeg-static/**",
@@ -61,9 +65,9 @@
     "artifactName": "Climb-Cut-${version}-${os}-${arch}.${ext}"
   },
   "dependencies": {
-    "@mediapipe/tasks-vision": "^1.5.0",
     "ffmpeg-static": "^5.3.0",
-    "ffprobe-static": "^3.1.0"
+    "ffprobe-static": "^3.1.0",
+    "onnxruntime-web": "1.31.1"
   },
   "devDependencies": {
     "electron": "^41.7.1",

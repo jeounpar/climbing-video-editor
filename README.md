@@ -60,7 +60,7 @@ npm install
 npm start
 ```
 
-`npm install` also downloads FFmpeg and the person-detection model (about 7 MB).
+`npm install` also downloads FFmpeg and the person-detection model (about 38 MB).
 
 ## Build installers
 
@@ -74,7 +74,7 @@ The Mac installer can only be built on a Mac. Pushing a tag such as `v0.2.0` mak
 ## How it works
 
 1. FFmpeg makes a small preview copy of the video.
-2. For a still camera, the app compares each frame with a background picture of the scene and follows what moves. Shadows are told apart by color and ignored. For a moving camera, it follows people with a MediaPipe person-detection model.
+2. A YOLO26s person-detection model finds people in each sampled frame. It runs through ONNX Runtime Web on the graphics card (WebGPU) and falls back to the CPU when that is not available. For a still camera, the app also compares each frame with a background picture of the scene, so a climber the model misses (tiny, twisted, or half hidden) is still followed by their movement. Shadows are told apart by color and ignored.
 3. The person who covers the most wall and stays in view the longest is taken to be the climber.
 4. A virtual camera follows the climber: it ignores small movements, catches up like a damped spring, and adds a slow sway like a hand-held camera.
 5. FFmpeg crops and scales the original video along that path to produce the final video.
@@ -82,6 +82,7 @@ The Mac installer can only be built on a Mac. Pushing a tag such as `v0.2.0` mak
 ## Known limitations
 
 - Tracking works best on videos shot from a camera that stands still. With a hand-held source, a climber who appears small can be lost.
+- Without a graphics card that supports WebGPU, finding the climber runs on the CPU and is much slower.
 - Zoom stays within the quality of the source. Low-resolution videos get soft when zoomed in.
 - Beat sync assumes music with a steady tempo.
 - HDR videos can come out with slightly washed-out colors.
@@ -96,4 +97,8 @@ npx electron scripts/dev/analyze.js <video> <result.json>  # dump tracking resul
 
 ## License
 
-MIT. The person-detection model (EfficientDet-Lite0) and MediaPipe are Apache-2.0. FFmpeg is covered by the license of each bundled build.
+Climb Cut is free software under the [GNU Affero General Public License v3.0](LICENSE) (AGPL-3.0). You may use, study, share, and modify it; if you distribute it or a modified version, you must make the source available under the same license.
+
+It is AGPL because it ships the YOLO26s model by [Ultralytics](https://github.com/ultralytics/ultralytics) (AGPL-3.0), in the ONNX export published by [onnx-community](https://huggingface.co/onnx-community/yolo26s-ONNX). ONNX Runtime is MIT. FFmpeg is covered by the license of each bundled build.
+
+Version 0.2.0 and earlier were released under the MIT license.

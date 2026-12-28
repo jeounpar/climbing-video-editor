@@ -1,31 +1,90 @@
-// Finds and follows people in a clip. Runs fully on this computer (MediaPipe, WebAssembly/GPU).
-import { FilesetResolver, ObjectDetector } from '../../node_modules/@mediapipe/tasks-vision/vision_bundle.mjs';
+// Finds and follows people in a clip. Runs fully on this computer: YOLO26s through ONNX Runtime
+// Web, on the graphics card (WebGPU) when it works and on the CPU (WebAssembly) otherwise.
 import { Tracker } from '../shared/tracker.mjs';
 
-const WASM_DIR = new URL('../../node_modules/@mediapipe/tasks-vision/wasm', import.meta.url).href;
-const MODEL = new URL('../../models/efficientdet_lite0.tflite', import.meta.url).href;
+const ORT_DIR = new URL('../../node_modules/onnxruntime-web/dist/', import.meta.url).href;
+const MODEL = new URL('../../models/yolo26s.onnx', import.meta.url).href;
+const SIZE = 640; // model input, square; the frame is stretched to it (no letterbox)
+const PERSON = 0; // COCO class index
+const MIN_SCORE = 0.25;
 
 let detectorPromise = null;
 
+async function createSession(backend) {
+  const ort = await import(`${ORT_DIR}${backend === 'webgpu' ? 'ort.all.bundle.min.mjs' : 'ort.wasm.bundle.min.mjs'}`);
+  ort.env.wasm.wasmPaths = ORT_DIR;
+  const session = await ort.InferenceSession.create(MODEL, { executionProviders: [backend] });
+  return { ort, session };
+}
+
 async function createDetector() {
-  const fileset = await FilesetResolver.forVisionTasks(WASM_DIR);
-  const make = (delegate) =>
-    ObjectDetector.createFromOptions(fileset, {
-      baseOptions: { modelAssetPath: MODEL, delegate },
-      runningMode: 'IMAGE',
-      categoryAllowlist: ['person'],
-      scoreThreshold: 0.25,
-      maxResults: 10,
-    });
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = SIZE;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  const input = new Float32Array(3 * SIZE * SIZE);
+  const plane = SIZE * SIZE;
+
+  let backend = navigator.gpu ? 'webgpu' : 'wasm';
+  let engine;
   try {
-    return await make('GPU');
-  } catch {
-    return make('CPU');
+    engine = await createSession(backend);
+  } catch (err) {
+    if (backend === 'wasm') throw err;
+    backend = 'wasm';
+    engine = await createSession(backend);
   }
+
+  const run = () => engine.session.run({ pixel_values: new engine.ort.Tensor('float32', input, [1, 3, SIZE, SIZE]) });
+
+  return {
+    get backend() {
+      return backend;
+    },
+    // Returns people as pixel boxes in the source's own coordinates.
+    async detect(source) {
+      ctx.drawImage(source, 0, 0, SIZE, SIZE);
+      const px = ctx.getImageData(0, 0, SIZE, SIZE).data;
+      for (let p = 0, i = 0; p < plane; p++, i += 4) {
+        input[p] = px[i] / 255;
+        input[plane + p] = px[i + 1] / 255;
+        input[2 * plane + p] = px[i + 2] / 255;
+      }
+      let out;
+      try {
+        out = await run();
+      } catch (err) {
+        // Some graphics drivers accept the model and then fail while running it: fall back to the CPU once.
+        if (backend === 'wasm') throw err;
+        backend = 'wasm';
+        engine = await createSession(backend);
+        out = await run();
+      }
+      const logits = out.logits.data;
+      const boxes = out.pred_boxes.data; // centre x, centre y, width, height, all 0..1
+      const classes = out.logits.dims[2];
+      const count = out.logits.dims[1];
+      const detections = [];
+      for (let k = 0; k < count; k++) {
+        const score = 1 / (1 + Math.exp(-logits[k * classes + PERSON]));
+        if (score < MIN_SCORE) continue;
+        const w = boxes[k * 4 + 2] * source.width;
+        const h = boxes[k * 4 + 3] * source.height;
+        detections.push({
+          boundingBox: { originX: boxes[k * 4] * source.width - w / 2, originY: boxes[k * 4 + 1] * source.height - h / 2, width: w, height: h },
+          categories: [{ score }],
+        });
+      }
+      detections.sort((p, q) => q.categories[0].score - p.categories[0].score);
+      return { detections: detections.slice(0, 10) };
+    },
+  };
 }
 
 export function getDetector() {
-  if (!detectorPromise) detectorPromise = createDetector();
+  if (!detectorPromise) {
+    detectorPromise = createDetector();
+    detectorPromise.catch(() => (detectorPromise = null));
+  }
   return detectorPromise;
 }
 
@@ -175,8 +234,7 @@ function motionBlobs(data, bg, mh) {
 /**
  * @returns {Promise<{duration:number, width:number, height:number, staticCamera:boolean, tracks:Array}>}
  */
-export async function analyzeVideo(url, { onProgress = () => {}, signal, rate = 8 } = {}) {
-  const detector = await getDetector();
+export async function analyzeVideo(url, { onProgress = () => {}, signal, rate = 8, forceDetector = false } = {}) {
   const video = await loadVideo(url);
   const W = video.videoWidth;
   const H = video.videoHeight;
@@ -218,12 +276,26 @@ export async function analyzeVideo(url, { onProgress = () => {}, signal, rate = 
   const staticCamera = bgFrames.filter((f) => motionBlobs(f, bg, mh) === null).length < bgCount * 0.3;
 
   // Looks for a person inside a square region; returns boxes in full-frame coordinates.
-  const detectIn = (cx, cy, side) => {
+  const detectIn = async (cx, cy, side) => {
     side = Math.min(Math.min(W, H), side);
     const ox = Math.min(W - side, Math.max(0, cx * W - side / 2));
     const oy = Math.min(H - side, Math.max(0, cy * H - side / 2));
     rctx.drawImage(frame, ox, oy, side, side, 0, 0, roi.width, roi.height);
-    return toBoxes(detector.detect(roi), ox, oy, side / roi.width, side / roi.height, W, H);
+    return toBoxes(await detector.detect(roi), ox, oy, side / roi.width, side / roi.height, W, H);
+  };
+
+  // The person detector does the main work. If it cannot be started at all (no usable graphics
+  // card and no WebAssembly), a still-camera clip can still be followed by motion alone.
+  let detector = null;
+  try {
+    detector = await getDetector();
+  } catch (err) {
+    if (!staticCamera) throw err;
+  }
+  const overlaps = (a, b) => {
+    const ix = Math.max(0, Math.min(a.x + a.w / 2, b.x + b.w / 2) - Math.max(a.x - a.w / 2, b.x - b.w / 2));
+    const iy = Math.max(0, Math.min(a.y + a.h / 2, b.y + b.h / 2) - Math.max(a.y - a.h / 2, b.y - b.h / 2));
+    return (ix * iy) / Math.min(a.w * a.h, b.w * b.h) > 0.3;
   };
 
   // Pass 2: detect and track.
@@ -233,21 +305,29 @@ export async function analyzeVideo(url, { onProgress = () => {}, signal, rate = 
     abort();
     const t = Math.min(duration - 0.05, i / rate);
     await seek(video, t);
-    if (staticCamera) {
-      // Still camera: whatever differs from the background is a moving person. This follows
-      // climbers who are far too small or too twisted for the person detector.
-      const blobs = motionBlobs(grabSmall(sctx, video, mh), bg, mh) || [];
-      tracker.update(t, blobs.map((b) => ({ x: b.x, y: b.y, w: b.w, h: b.h, score: 0.6, motion: true })));
-    } else {
-      // Moving camera: rely on the person detector, and look again, zoomed in, where a
-      // person was last seen when the full-frame pass loses them.
-      fctx.drawImage(video, 0, 0, W, H);
-      const boxes = dedupe(toBoxes(detector.detect(frame), 0, 0, 1, 1, W, H));
-      const lost = tracker.update(t, boxes);
+    fctx.drawImage(video, 0, 0, W, H);
+    const boxes = detector ? dedupe(toBoxes(await detector.detect(frame), 0, 0, 1, 1, W, H)) : [];
+
+    // Still camera: whatever differs from the background is moving. Where the detector missed
+    // it (a climber who is tiny, twisted, or half hidden), the moving blob keeps the track
+    // going. A blob may only start a new track when nobody is being followed, so shadows
+    // and swinging holds do not become extra "people".
+    if (staticCamera && !forceDetector) {
+      const blobs = motionBlobs(grabSmall(sctx, frame, mh), bg, mh) || [];
+      const following = tracker.active(t).length > 0;
+      for (const b of blobs) {
+        if (boxes.some((o) => overlaps(o, b))) continue;
+        boxes.push({ x: b.x, y: b.y, w: b.w, h: b.h, score: following ? 0.3 : 0.45, motion: true });
+      }
+    }
+    const lost = tracker.update(t, boxes);
+
+    // Still lost: look again, zoomed in, where each person was last seen.
+    if (detector) {
       for (const tr of lost) {
         if (tr.samples.length < 3) continue;
         const last = tr.samples[tr.samples.length - 1];
-        const found = detectIn(last.x, last.y, Math.max(last.w * W, last.h * H) * 2.4)
+        const found = (await detectIn(last.x, last.y, Math.max(last.w * W, last.h * H) * 2.4))
           .filter((b) => Math.min(b.h, last.h) / Math.max(b.h, last.h) > 0.5)
           .filter((b) => !boxes.some((o) => Math.hypot(o.x - b.x, o.y - b.y) < 0.3 * Math.max(b.w, b.h)))
           .sort((p, q) => Math.hypot(p.x - last.x, p.y - last.y) - Math.hypot(q.x - last.x, q.y - last.y))[0];
@@ -258,7 +338,7 @@ export async function analyzeVideo(url, { onProgress = () => {}, signal, rate = 
   }
   video.removeAttribute('src');
   video.load();
-  return { duration, width: W, height: H, thumb, staticCamera, tracks: tracker.result() };
+  return { duration, width: W, height: H, thumb, staticCamera, backend: detector ? detector.backend : 'motion', tracks: tracker.result() };
 }
 
 export const _debug = { MW, grabSmall, medianBackground, motionBlobs };

@@ -5,7 +5,7 @@ import { pickTarget } from '../shared/tracker.mjs';
 const url = new URLSearchParams(location.search).get('v');
 try {
   const t0 = performance.now();
-  const r = await analyzeVideo(url);
+  const r = await analyzeVideo(url, { forceDetector: new URLSearchParams(location.search).has('force') });
   r.ms = performance.now() - t0;
   const target = pickTarget(r.tracks, r.duration);
   r.targetId = target && target.id;

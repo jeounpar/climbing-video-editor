@@ -1,4 +1,5 @@
-// Downloads the person-detection model (Apache-2.0, from Google's MediaPipe model zoo) into models/.
+// Downloads the person-detection model into models/.
+// YOLO26s (Ultralytics, AGPL-3.0), ONNX export published by onnx-community on Hugging Face.
 import { mkdir, writeFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -6,8 +7,9 @@ import { fileURLToPath } from 'node:url';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const models = [
   {
-    file: 'efficientdet_lite0.tflite',
-    url: 'https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/float16/1/efficientdet_lite0.tflite',
+    file: 'yolo26s.onnx',
+    url: 'https://huggingface.co/onnx-community/yolo26s-ONNX/resolve/main/onnx/model.onnx',
+    minBytes: 30_000_000,
   },
 ];
 
@@ -15,12 +17,14 @@ await mkdir(path.join(root, 'models'), { recursive: true });
 for (const m of models) {
   const dest = path.join(root, 'models', m.file);
   try {
-    if ((await stat(dest)).size > 100000) continue;
+    if ((await stat(dest)).size > m.minBytes) continue;
   } catch {}
   try {
     const res = await fetch(m.url);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    await writeFile(dest, Buffer.from(await res.arrayBuffer()));
+    const data = Buffer.from(await res.arrayBuffer());
+    if (data.length < m.minBytes) throw new Error('file is smaller than expected');
+    await writeFile(dest, data);
     console.log(`downloaded ${m.file}`);
   } catch (e) {
     console.warn(`could not download ${m.file}: ${e.message}. Run "node scripts/fetch-models.mjs" again later.`);
