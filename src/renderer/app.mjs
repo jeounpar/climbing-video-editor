@@ -9,9 +9,9 @@ const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 const fmtTime = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
 const PRESETS = {
-  calm: { smooth: 85, shake: 10, zoom: 40 },
-  natural: { smooth: 60, shake: 35, zoom: 50 },
-  lively: { smooth: 30, shake: 65, zoom: 62 },
+  calm: { smooth: 85, shake: 0, zoom: 40 },
+  natural: { smooth: 60, shake: 12, zoom: 50 },
+  lively: { smooth: 30, shake: 40, zoom: 62 },
 };
 
 const state = {
@@ -21,7 +21,7 @@ const state = {
   format: 'reels',
   fps: 'auto', // 'auto' | 30 | 60
   smooth: 60,
-  shake: 35,
+  shake: 12,
   zoom: 50,
   safe: true,
   labels: true,
