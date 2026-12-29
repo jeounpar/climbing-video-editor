@@ -4,6 +4,9 @@ out/
 samples/
 models/*.tflite
 models/*.onnx
+!models/yolo26n-climb.onnx
+training/
+runs/
 *.mp4
 *.mov
 *.mkv

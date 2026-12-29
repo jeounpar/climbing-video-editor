@@ -1,11 +1,11 @@
-// Finds and follows people in a clip. Runs fully on this computer: YOLO26s through ONNX Runtime
+// Finds and follows people in a clip. Runs fully on this computer: YOLO26n trained on climbing clips, through ONNX Runtime
 // Web, on the graphics card (WebGPU) when it works and on the CPU (WebAssembly) otherwise.
 import { Tracker } from '../shared/tracker.mjs';
 
 const ORT_DIR = new URL('../../node_modules/onnxruntime-web/dist/', import.meta.url).href;
-const MODEL = new URL('../../models/yolo26s.onnx', import.meta.url).href;
+const MODEL = new URL('../../models/yolo26n-climb.onnx', import.meta.url).href;
 const SIZE = 640; // model input, square; the frame is stretched to it (no letterbox)
-const PERSON = 0; // COCO class index
+const PERSON = 0; // class index
 const MIN_SCORE = 0.25;
 
 let detectorPromise = null;
@@ -34,7 +34,7 @@ async function createDetector() {
     engine = await createSession(backend);
   }
 
-  const run = () => engine.session.run({ pixel_values: new engine.ort.Tensor('float32', input, [1, 3, SIZE, SIZE]) });
+  const run = () => engine.session.run({ images: new engine.ort.Tensor('float32', input, [1, 3, SIZE, SIZE]) });
 
   return {
     get backend() {
@@ -59,18 +59,17 @@ async function createDetector() {
         engine = await createSession(backend);
         out = await run();
       }
-      const logits = out.logits.data;
-      const boxes = out.pred_boxes.data; // centre x, centre y, width, height, all 0..1
-      const classes = out.logits.dims[2];
-      const count = out.logits.dims[1];
+      const rows = out.output0.data; // per detection: left, top, right, bottom in input pixels, score, class
+      const count = out.output0.dims[1];
+      const sx = source.width / SIZE;
+      const sy = source.height / SIZE;
       const detections = [];
       for (let k = 0; k < count; k++) {
-        const score = 1 / (1 + Math.exp(-logits[k * classes + PERSON]));
-        if (score < MIN_SCORE) continue;
-        const w = boxes[k * 4 + 2] * source.width;
-        const h = boxes[k * 4 + 3] * source.height;
+        const r = k * 6;
+        const score = rows[r + 4];
+        if (rows[r + 5] !== PERSON || score < MIN_SCORE) continue;
         detections.push({
-          boundingBox: { originX: boxes[k * 4] * source.width - w / 2, originY: boxes[k * 4 + 1] * source.height - h / 2, width: w, height: h },
+          boundingBox: { originX: rows[r] * sx, originY: rows[r + 1] * sy, width: (rows[r + 2] - rows[r]) * sx, height: (rows[r + 3] - rows[r + 1]) * sy },
           categories: [{ score }],
         });
       }

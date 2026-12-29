@@ -62,7 +62,7 @@ npm install
 npm start
 ```
 
-`npm install` also downloads FFmpeg and the person-detection model (about 38 MB).
+`npm install` also downloads FFmpeg. The person-detection model (about 10 MB) is part of this repository.
 
 ## Build installers
 
@@ -76,7 +76,7 @@ The Mac installer can only be built on a Mac. Pushing a tag such as `v0.2.0` mak
 ## How it works
 
 1. FFmpeg makes a small preview copy of the video.
-2. A YOLO26s person-detection model finds people in each sampled frame. It runs through ONNX Runtime Web on the graphics card (WebGPU) and falls back to the CPU when that is not available. For a still camera, the app also compares each frame with a background picture of the scene, so a climber the model misses (tiny, twisted, or half hidden) is still followed by their movement. Shadows are told apart by color and ignored.
+2. A YOLO26n person-detection model, trained further on climbing clips, finds people in each sampled frame. It runs through ONNX Runtime Web on the graphics card (WebGPU) and falls back to the CPU when that is not available. For a still camera, the app also compares each frame with a background picture of the scene, so a climber the model misses (tiny, twisted, or half hidden) is still followed by their movement. Shadows are told apart by color and ignored.
 3. The person who moves up and down the wall the most and sits highest in the frame is taken to be the climber; time in view only scales that, so a bystander who stands there for the whole clip does not win.
 4. A virtual camera follows the climber: wrong boxes (a hold or another person merged in) are dropped, the camera holds still while the climber stays near the middle, starts and stops are rounded with no overshoot, and wherever the body would leave the picture the camera is pushed just enough, spread over about a second. A slow sway like a hand-held camera goes on top.
 5. FFmpeg crops and scales the original video along that path to produce the final video. The crop position for every frame is written into the filter graph itself, because some FFmpeg builds ignore crop commands sent while the video runs.
@@ -101,6 +101,6 @@ npx electron scripts/dev/analyze.js <video> <result.json>  # dump tracking resul
 
 Climb Cut is free software under the [GNU Affero General Public License v3.0](LICENSE) (AGPL-3.0). You may use, study, share, and modify it; if you distribute it or a modified version, you must make the source available under the same license.
 
-It is AGPL because it ships the YOLO26s model by [Ultralytics](https://github.com/ultralytics/ultralytics) (AGPL-3.0), in the ONNX export published by [onnx-community](https://huggingface.co/onnx-community/yolo26s-ONNX). ONNX Runtime is MIT. FFmpeg is covered by the license of each bundled build.
+It is AGPL because it ships a YOLO26n model by [Ultralytics](https://github.com/ultralytics/ultralytics) (AGPL-3.0), trained further on climbing clips. ONNX Runtime is MIT. FFmpeg is covered by the license of each bundled build.
 
 Version 0.2.0 and earlier were released under the MIT license.

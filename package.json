@@ -6,7 +6,6 @@
   "main": "src/main/main.js",
   "license": "AGPL-3.0-only",
   "scripts": {
-    "postinstall": "node scripts/fetch-models.mjs",
     "start": "electron .",
     "test": "node --test",
     "dist:win": "electron-builder --win --publish never",
