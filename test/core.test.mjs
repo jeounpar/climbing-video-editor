@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildCameraPath, detectClimb, toRenderPlan, FORMATS } from '../src/shared/camera.mjs';
+import { buildCameraPath, detectClimb, detectStyle, toRenderPlan, FORMATS } from '../src/shared/camera.mjs';
 import { detectBeats, beatLength, snapToBeat } from '../src/shared/beats.mjs';
-import { Tracker, pickTarget } from '../src/shared/tracker.mjs';
+import { Tracker, pickTarget, stitch } from '../src/shared/tracker.mjs';
 
 // A climber who stands for 3 s, climbs for 10 s with jittery detections, then drops.
 function climberSamples() {
@@ -36,7 +36,10 @@ test('camera path stays inside the frame and moves smoothly', () => {
   assert.ok(Math.abs(s.x - path.cx[i]) < (path.z[i] * path.wOverZ) / 2);
 });
 
-test('render plan keeps every crop inside the scaled picture', () => {
+// Evaluates an FFmpeg if/lt expression for frame n.
+const frameValue = (expression, n) => new Function('n', 'lt', 'iff', 'return ' + expression.replaceAll('if(', 'iff('))(n, (a, b) => a < b, (c, a, b) => (c ? a : b));
+
+test('render plan keeps every crop inside the scaled picture and follows the path', () => {
   for (const key of Object.keys(FORMATS)) {
     for (const [srcW, srcH] of [[3840, 2160], [1080, 1920], [720, 960]]) {
       const f = FORMATS[key];
@@ -44,14 +47,22 @@ test('render plan keeps every crop inside the scaled picture', () => {
       const plan = toRenderPlan(path, { srcW, srcH, outW: f.w, outH: f.h, start: 2, duration: 12 });
       assert.ok(plan.precrop.x + plan.precrop.w <= srcW && plan.precrop.y + plan.precrop.h <= srcH);
       assert.equal(plan.precrop.w % 2, 0);
-      const lines = plan.commands.trim().split('\n');
-      assert.equal(lines.length, plan.frames);
-      for (const line of lines) {
-        const [, w, h, x, y] = /width (\d+), scale@s height (\d+), crop@c x (\d+), crop@c y (\d+)/.exec(line).map(Number);
-        assert.ok(w % 2 === 0 && h % 2 === 0 && x + f.w <= w && y + f.h <= h, line);
+      assert.ok(plan.scale.w % 2 === 0 && plan.scale.h % 2 === 0 && plan.scale.w >= f.w && plan.scale.h >= f.h);
+      assert.equal(plan.frames, 360);
+      for (const n of [0, 1, 100, 250, 359, 400]) {
+        const x = frameValue(plan.cropX, n);
+        const y = frameValue(plan.cropY, n);
+        assert.ok(x >= 0 && y >= 0 && x + f.w <= plan.scale.w && y + f.h <= plan.scale.h, key + ' frame ' + n);
+        const i = 60 + Math.min(n, 359);
+        const wantY = (path.cy[i] * srcH - plan.precrop.y) * (plan.scale.h / plan.precrop.h) - f.h / 2;
+        assert.ok(Math.abs(y - Math.min(Math.max(wantY, 0), plan.scale.h - f.h)) <= 1, key + ' y at frame ' + n);
       }
     }
   }
+  // The climber goes up the wall, so the crop must actually move during the export.
+  const f = FORMATS.reels;
+  const plan = toRenderPlan(buildCameraPath(climberSamples(), { duration: 16, srcW: 2160, srcH: 3840, outW: f.w, outH: f.h }), { srcW: 2160, srcH: 3840, outW: f.w, outH: f.h, start: 2, duration: 12 });
+  assert.ok(frameValue(plan.cropY, 0) - frameValue(plan.cropY, 300) > 200);
 });
 
 test('climb detection finds the time off the ground', () => {
@@ -89,4 +100,60 @@ test('tracker keeps the climber apart from a bystander and picks the climber', (
   assert.equal(tracks.length, 2);
   const target = pickTarget(tracks, 16);
   assert.ok(Math.min(...target.samples.map((s) => s.y)) < 0.4);
+});
+
+test('zoom stays fixed and a sudden wide move stays in the picture', () => {
+  const f = FORMATS.reels;
+  const samples = climberSamples().map((s) => (s.t >= 8 && s.t < 9 ? { ...s, x: s.x + 0.12 * Math.sin((s.t - 8) * Math.PI), w: 0.2 } : s));
+  const path = buildCameraPath(samples, { duration: 16, srcW: 1080, srcH: 1920, outW: f.w, outH: f.h, shake: 0, range: { start: 3, end: 13 } });
+  assert.equal(Math.min(...path.z), Math.max(...path.z));
+  for (const s of samples.filter((p) => p.t >= 3 && p.t <= 12.5)) {
+    const i = Math.round(s.t * path.fps);
+    const halfW = (path.z[i] * path.wOverZ) / 2;
+    const slack = 0.02 * path.z[i] * path.wOverZ;
+    assert.ok(s.x - s.w / 2 >= path.cx[i] - halfW - slack && s.x + s.w / 2 <= path.cx[i] + halfW + slack, 'body cut at ' + s.t);
+    assert.ok(s.y - s.h / 2 >= path.cy[i] - path.z[i] / 2 - slack && s.y + s.h / 2 <= path.cy[i] + path.z[i] / 2 + slack, 'body cut at ' + s.t);
+  }
+});
+
+test('one wrong box does not move the camera', () => {
+  const f = FORMATS.reels;
+  const opts = { duration: 16, srcW: 1080, srcH: 1920, outW: f.w, outH: f.h, shake: 0 };
+  const clean = buildCameraPath(climberSamples(), opts);
+  const glitched = buildCameraPath(climberSamples().map((s, i) => (i === 64 ? { ...s, x: s.x + 0.3, w: 0.3, h: 0.4 } : s)), opts);
+  assert.equal(glitched.z[0], clean.z[0]);
+  for (let i = 0; i < clean.n; i++) assert.ok(Math.abs(glitched.cx[i] - clean.cx[i]) < 0.01, 'camera chased the glitch at frame ' + i);
+});
+
+test('fast moves are recognised as a dynamic problem and get a wider shot', () => {
+  const px = (list) => list.map((s) => ({ ...s, x: s.x * 1080, y: s.y * 1920, w: s.w * 1080, h: s.h * 1920 }));
+  const climbing = climberSamples().filter((s) => s.t <= 13);
+  assert.equal(detectStyle(px(climbing)), 'static');
+  const swing = climbing.map((s) => (s.t >= 6 && s.t < 9 ? { ...s, x: s.x + 0.12 * Math.sin((s.t - 6) * 7) } : s));
+  assert.equal(detectStyle(px(swing)), 'dynamic');
+  const f = FORMATS.reels;
+  const opts = { duration: 13, srcW: 2160, srcH: 3840, outW: f.w, outH: f.h };
+  assert.equal(buildCameraPath(climbing, opts).style, 'static');
+  assert.equal(buildCameraPath(swing, opts).style, 'dynamic');
+  assert.ok(buildCameraPath(climbing, { ...opts, style: 'dynamic' }).z[0] > buildCameraPath(climbing, opts).z[0]);
+});
+
+test('a bystander in view the whole clip is not picked over a climber seen for part of it', () => {
+  const climber = { id: 1, samples: climberSamples().filter((s) => s.t >= 3 && s.t <= 13) };
+  const bystander = { id: 2, samples: climberSamples().map((s) => ({ t: s.t, x: 0.1, y: 0.75, w: 0.05, h: 0.1 })) };
+  assert.equal(pickTarget([bystander, climber], 16).id, 1);
+});
+
+test('the still-camera ghost that started first is joined after the climber, not kept as a rival', () => {
+  const all = climberSamples();
+  const before = { id: 1, samples: all.filter((s) => s.t < 6) };
+  const ghost = all.filter((s) => s.t < 6).map((s) => ({ t: s.t, x: 0.5, y: 0.45, w: 0.1, h: 0.2, motion: true }));
+  const after = { id: 2, samples: [...ghost, ...all.filter((s) => s.t >= 6)] };
+  const tracks = stitch([after, before]);
+  assert.equal(tracks.length, 1);
+  assert.equal(tracks[0].samples.length, all.length);
+  assert.ok(tracks[0].samples.every((s) => !s.motion));
+  // Two real people who overlap in time stay two tracks.
+  const other = { id: 3, samples: all.map((s) => ({ t: s.t, x: 0.45, y: 0.5, w: 0.08, h: 0.16 })) };
+  assert.equal(stitch([other, before]).length, 2);
 });

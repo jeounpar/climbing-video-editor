@@ -79,7 +79,6 @@ async function decodePcm(file, sampleRate, maxSeconds) {
   return new Float32Array(buf.buffer, buf.byteOffset, Math.floor(buf.byteLength / 4)).slice();
 }
 
-const esc = (p) => p.replace(/\\/g, '/').replace(/:/g, '\\:').replace(/'/g, "\\'");
 const videoOut = (fps) => ['-c:v', 'libx264', '-preset', 'medium', '-crf', '18', '-pix_fmt', 'yuv420p', '-r', String(fps), '-profile:v', 'high', '-level', '4.2'];
 const AUDIO_OUT = ['-c:a', 'aac', '-b:a', '192k', '-ar', '48000', '-ac', '2'];
 
@@ -89,10 +88,10 @@ function musicChain(music, inputIndex, duration, label) {
     `volume=${music.volume.toFixed(3)},afade=t=out:st=${(duration - fade).toFixed(3)}:d=${fade.toFixed(3)},aresample=48000[${label}]`;
 }
 
-// clip: { src, hasAudio, start, duration, precrop{w,h,x,y}, scale0{w,h}, crop0{x,y}, outW, outH,
-//         cmdFile, labelFile, originalVolume, music?: { file, offset, volume }, outFile }
-function renderClip(clip, onProgress, onChild) {
-  const { precrop: pc, scale0, crop0, outW, outH, duration } = clip;
+// clip: { src, hasAudio, start, duration, precrop{w,h,x,y}, scale{w,h}, cropX, cropY (per-frame expressions),
+//         outW, outH, graphFile, labelFile, originalVolume, music?: { file, offset, volume }, outFile }
+async function renderClip(clip, onProgress, onChild) {
+  const { precrop: pc, scale, outW, outH, duration } = clip;
   const fps = clip.fps === 60 ? 60 : 30;
   const args = ['-nostdin', '-y', '-ss', clip.start.toFixed(3), '-t', (duration + 0.5).toFixed(3), '-i', clip.src];
   let next = 1;
@@ -108,8 +107,8 @@ function renderClip(clip, onProgress, onChild) {
   }
   const graph = [];
   let v =
-    `[0:v]fps=${fps},setpts=PTS-STARTPTS,crop=${pc.w}:${pc.h}:${pc.x}:${pc.y},sendcmd=f='${esc(clip.cmdFile)}',` +
-    `scale@s=${scale0.w}:${scale0.h}:flags=bicubic,crop@c=${outW}:${outH}:${crop0.x}:${crop0.y},setsar=1`;
+    `[0:v]fps=${fps},setpts=PTS-STARTPTS,crop=${pc.w}:${pc.h}:${pc.x}:${pc.y},` +
+    `scale=${scale.w}:${scale.h}:flags=bicubic,crop=${outW}:${outH}:'${clip.cropX}':'${clip.cropY}',setsar=1`;
   if (labelIdx >= 0) {
     graph.push(v + '[base]');
     graph.push(`[${labelIdx}:v]format=rgba,fade=t=in:st=0:d=0.25:alpha=1,fade=t=out:st=1.9:d=0.4:alpha=1[label]`);
@@ -128,7 +127,9 @@ function renderClip(clip, onProgress, onChild) {
   } else {
     graph.push(`[orig]atrim=duration=${d}[a]`);
   }
-  args.push('-filter_complex', graph.join(';'), '-map', '[v]', '-map', '[a]', '-t', d, ...videoOut(fps), ...AUDIO_OUT, '-movflags', '+faststart', clip.outFile);
+  // From a file: the per-frame crop positions make the graph longer than a Windows command line allows.
+  await fsp.writeFile(clip.graphFile, graph.join(';'));
+  args.push('-filter_complex_script', clip.graphFile, '-map', '[v]', '-map', '[a]', '-t', d, ...videoOut(fps), ...AUDIO_OUT, '-movflags', '+faststart', clip.outFile);
   return run(FFMPEG, args, {
     onChild,
     onStderr: (s) => {

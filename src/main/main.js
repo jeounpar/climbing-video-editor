@@ -208,15 +208,15 @@ async function uniquePath(dir, base) {
 
 async function renderClip(jobId, clip, outFile, onProgress) {
   const tag = crypto.randomBytes(4).toString('hex');
-  const cmdFile = await writeTemp(`cmd-${tag}.txt`, clip.commands);
+  const graphFile = await writeTemp(`graph-${tag}.txt`, '');
   let labelFile = null;
   if (clip.labelPng) {
     labelFile = await writeTemp(`label-${tag}.png`, Buffer.from(clip.labelPng.split(',')[1], 'base64'));
   }
   try {
-    await ff.renderClip({ ...clip, cmdFile, labelFile, outFile }, onProgress, (child) => jobs.set(jobId, child));
+    await ff.renderClip({ ...clip, graphFile, labelFile, outFile }, onProgress, (child) => jobs.set(jobId, child));
   } finally {
-    fsp.unlink(cmdFile).catch(() => {});
+    fsp.unlink(graphFile).catch(() => {});
     if (labelFile) fsp.unlink(labelFile).catch(() => {});
   }
 }
