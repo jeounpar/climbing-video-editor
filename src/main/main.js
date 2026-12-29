@@ -271,6 +271,8 @@ ipcMain.handle('open-folder', async (_e, dir) => {
 });
 
 app.whenReady().then(() => {
+  // The packaged app carries its own icon; run from source, the Dock would show Electron's.
+  if (!app.isPackaged && app.dock) app.dock.setIcon(path.join(ROOT, 'build', 'icon.png'));
   registerProtocol();
   createWindow();
   app.on('activate', () => {
