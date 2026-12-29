@@ -28,7 +28,7 @@ Get the installer for your computer from the [latest release](https://github.com
    xattr -cr "/Applications/Climb Cut.app"
    ```
 
-The Mac version has been built but not yet run on a real Mac. If something does not work, please open an [issue](https://github.com/jeounpar/climbing-video-editor/issues). There is no build for Intel Macs yet.
+The app has been run from source and as a packaged `.app` on an Apple Silicon Mac; the `.dmg` installer itself has not been tried yet. If something does not work, please open an [issue](https://github.com/jeounpar/climbing-video-editor/issues). There is no build for Intel Macs yet.
 
 ### How to use
 
@@ -41,7 +41,9 @@ The app's interface is in Korean.
 
 ## Features
 
-- **Follow the climber**: finds the climber and builds a smooth camera move that follows them. If it picks the wrong person, switch to the source view and click the person to follow.
+- **Follow the climber**: finds the climber and builds a smooth camera move that follows them. People standing and watching are not mistaken for the climber. If it still picks the wrong person, switch to the source view and click the person to follow.
+- **Whole body in the shot**: the zoom is set once per clip, wide enough for the widest pose and for a swing, so the picture never pumps in and out and the climber is not cut off during fast moves.
+- **Static or dynamic**: the app looks at how fast the climber moves and frames dynamic problems (dynos, swings) wider with a quicker camera. The preview shows which one it chose.
 - **Camera feel**: choose calm, natural, or lively, or set follow smoothness, hand-held sway, and zoom yourself.
 - **Formats**: Reels 9:16 (1080×1920), posts 4:5 (1080×1350), 3:4 (1080×1440), and 1:1 (1080×1080). Saved as H.264 MP4.
 - **Frame rate**: auto (60 fps when the source is 60 fps, otherwise 30), 30, or 60.
@@ -75,9 +77,9 @@ The Mac installer can only be built on a Mac. Pushing a tag such as `v0.2.0` mak
 
 1. FFmpeg makes a small preview copy of the video.
 2. A YOLO26s person-detection model finds people in each sampled frame. It runs through ONNX Runtime Web on the graphics card (WebGPU) and falls back to the CPU when that is not available. For a still camera, the app also compares each frame with a background picture of the scene, so a climber the model misses (tiny, twisted, or half hidden) is still followed by their movement. Shadows are told apart by color and ignored.
-3. The person who covers the most wall and stays in view the longest is taken to be the climber.
-4. A virtual camera follows the climber: it ignores small movements, catches up like a damped spring, and adds a slow sway like a hand-held camera.
-5. FFmpeg crops and scales the original video along that path to produce the final video.
+3. The person who moves up and down the wall the most and sits highest in the frame is taken to be the climber; time in view only scales that, so a bystander who stands there for the whole clip does not win.
+4. A virtual camera follows the climber: wrong boxes (a hold or another person merged in) are dropped, the camera holds still while the climber stays near the middle, starts and stops are rounded with no overshoot, and wherever the body would leave the picture the camera is pushed just enough, spread over about a second. A slow sway like a hand-held camera goes on top.
+5. FFmpeg crops and scales the original video along that path to produce the final video. The crop position for every frame is written into the filter graph itself, because some FFmpeg builds ignore crop commands sent while the video runs.
 
 ## Known limitations
 
@@ -86,7 +88,7 @@ The Mac installer can only be built on a Mac. Pushing a tag such as `v0.2.0` mak
 - Zoom stays within the quality of the source. Low-resolution videos get soft when zoomed in.
 - Beat sync assumes music with a steady tempo.
 - HDR videos can come out with slightly washed-out colors.
-- The macOS version has not been run on a real Mac yet.
+- On a Mac, reading a video's details uses an Intel-only helper (ffprobe), so Rosetta 2 must be installed.
 
 ## Development
 

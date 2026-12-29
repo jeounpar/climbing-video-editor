@@ -78,9 +78,17 @@ export function stitch(tracks, maxGap = 6, maxOverlap = 6) {
       const end = a.samples[a.samples.length - 1];
       for (const b of list) {
         if (a === b) continue;
-        const start = b.samples[0];
         const bEnd = b.samples[b.samples.length - 1];
-        if (start.t <= a.samples[0].t || bEnd.t <= end.t) continue; // b must start and end later
+        if (bEnd.t <= end.t) continue; // b must end later
+        let join = b.samples;
+        if (join[0].t <= a.samples[0].t) {
+          // b started first: fine only if, until a ended, b was the still-camera "ghost" the
+          // background picture leaves where the climber spends most of the clip.
+          const k = join.findIndex((p) => p.t > end.t);
+          if (k <= 0 || join.slice(0, k).some((p) => !p.motion)) continue;
+          join = join.slice(k);
+        }
+        const start = join[0];
         const gap = start.t - end.t;
         if (gap > maxGap || gap < -maxOverlap) continue;
         // Where a was when b appeared (or where a ended, if b appeared afterwards).
@@ -94,12 +102,12 @@ export function stitch(tracks, maxGap = 6, maxOverlap = 6) {
         const dist = Math.hypot(start.x - at.x, start.y - at.y);
         const cost = gap > 0 ? dist / (size * (0.8 + gap * 0.6)) : dist / (size * 0.7);
         if (gap > 0 && Math.min(at.h, start.h) / size < 0.3) continue;
-        if (cost < 1 && (!best || cost < best.cost)) best = { a, b, cost, cut };
+        if (cost < 1 && (!best || cost < best.cost)) best = { a, b, cost, cut, join };
       }
     }
     if (!best) return list;
     best.a.samples.length = best.cut;
-    best.a.samples.push(...best.b.samples);
+    best.a.samples.push(...best.join);
     list.splice(list.indexOf(best.b), 1);
   }
 }
@@ -114,15 +122,18 @@ const pct = (arr, p) => {
   return s[Math.min(s.length - 1, Math.max(0, Math.round(p * (s.length - 1))))];
 };
 
-// The climber is the one who covers the most wall and stays in view for most of the clip.
-// Small flickers (shadows, a swinging hold) cover little ground and do not last.
+// The climber moves up and down the wall, sits higher in the frame and stays in view; people
+// watching stand still near the bottom for just as long, so time in view only scales the rest.
+// Small flickers (shadows, a swinging hold) cover little ground and are rarely seen as a person.
 export function scoreTrack(tr, duration) {
   const ys = tr.samples.map((s) => s.y);
   const xs = tr.samples.map((s) => s.x);
-  const travel = pct(ys, 0.95) - pct(ys, 0.05) + 0.5 * (pct(xs, 0.95) - pct(xs, 0.05));
+  const vertical = pct(ys, 0.95) - pct(ys, 0.05);
+  const sideways = pct(xs, 0.95) - pct(xs, 0.05);
+  const height = 1 - ys.reduce((sum, y) => sum + y, 0) / ys.length;
   const span = (tr.samples[tr.samples.length - 1].t - tr.samples[0].t) / Math.max(duration, 1e-6);
   const seenAsPerson = tr.samples.filter((s) => !s.motion).length / tr.samples.length;
-  return 2 * travel + span + 0.5 * seenAsPerson * span;
+  return span * (0.3 + 3 * vertical + 0.5 * sideways + height) * (0.7 + 0.3 * seenAsPerson);
 }
 
 export function pickTarget(tracks, duration) {

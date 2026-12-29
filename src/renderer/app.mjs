@@ -257,7 +257,7 @@ function exportFps(clips) {
 
 function cameraPath(clip, fps = exportFps([clip]), formatKey = state.format) {
   const f = FORMATS[formatKey];
-  const key = [fps, formatKey, state.smooth, state.shake, state.zoom, clip.targetId, clip.duration].join('|');
+  const key = [fps, formatKey, state.smooth, state.shake, state.zoom, clip.targetId, clip.duration, clip.trim.start, clip.trim.end].join('|');
   if (clip.pathCache && clip.pathCache.key === key) return clip.pathCache.path;
   const path = buildCameraPath(targetSamples(clip), {
     duration: clip.duration,
@@ -269,6 +269,7 @@ function cameraPath(clip, fps = exportFps([clip]), formatKey = state.format) {
     smooth: state.smooth / 100,
     shake: state.shake / 100,
     zoom: state.zoom / 100,
+    range: clip.trim,
   });
   clip.pathCache = { key, path };
   return path;
@@ -309,6 +310,7 @@ function updateStageInfo() {
     return;
   }
   const parts = [`${clip.meta.width}×${clip.meta.height}`, fmtTime(clip.meta.duration)];
+  if (clip.status === 'ready' && clip.targetId) parts.push(cameraPath(clip).style === 'dynamic' ? '다이나믹 문제 · 넓게, 빠르게 따라감' : '스태틱 문제 · 가깝게, 차분하게 따라감');
   if (clip.status === 'ready' && !clip.climbFound) parts.push('등반 구간을 자동으로 찾지 못해 전체를 사용합니다');
   if (clip.meta.hdr) parts.push('HDR 영상은 색이 다소 옅게 나올 수 있습니다');
   $('stageInfo').textContent = parts.join(' · ');
@@ -577,9 +579,9 @@ function buildClipJob(clip, label, fps) {
     fps,
     duration: plan.duration,
     precrop: plan.precrop,
-    scale0: plan.scale0,
-    crop0: plan.crop0,
-    commands: plan.commands,
+    scale: plan.scale,
+    cropX: plan.cropX,
+    cropY: plan.cropY,
     outW: f.w,
     outH: f.h,
     originalVolume: state.originalVolume / 100,
