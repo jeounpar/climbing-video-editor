@@ -39,30 +39,53 @@ test('camera path stays inside the frame and moves smoothly', () => {
 // Evaluates an FFmpeg if/lt expression for frame n.
 const frameValue = (expression, n) => new Function('n', 'lt', 'iff', 'return ' + expression.replaceAll('if(', 'iff('))(n, (a, b) => a < b, (c, a, b) => (c ? a : b));
 
+// Top edge of the exported picture, in source pixels.
+const cropTop = (plan, n) => frameValue(plan.windowY, n) + (frameValue(plan.cropY, n) * plan.window.h) / plan.scale.h;
+const outputPerSource = (path, f, srcH) => f.h / (path.z[0] * srcH);
+
 test('render plan keeps every crop inside the scaled picture and follows the path', () => {
   for (const key of Object.keys(FORMATS)) {
     for (const [srcW, srcH] of [[3840, 2160], [1080, 1920], [720, 960]]) {
       const f = FORMATS[key];
       const path = buildCameraPath(climberSamples(), { duration: 16, srcW, srcH, outW: f.w, outH: f.h });
       const plan = toRenderPlan(path, { srcW, srcH, outW: f.w, outH: f.h, start: 2, duration: 12 });
-      assert.ok(plan.precrop.x + plan.precrop.w <= srcW && plan.precrop.y + plan.precrop.h <= srcH);
-      assert.equal(plan.precrop.w % 2, 0);
-      assert.ok(plan.scale.w % 2 === 0 && plan.scale.h % 2 === 0 && plan.scale.w >= f.w && plan.scale.h >= f.h);
+      assert.ok(plan.window.w <= srcW && plan.window.h <= srcH);
+      assert.ok(plan.window.w % 2 === 0 && plan.window.h % 2 === 0);
+      assert.ok(plan.scale.w % 2 === 0 && plan.scale.h % 2 === 0 && plan.scale.w >= plan.fine.w && plan.scale.h >= plan.fine.h);
       assert.equal(plan.frames, 360);
       for (const n of [0, 1, 100, 250, 359, 400]) {
+        const windowX = frameValue(plan.windowX, n);
+        const windowY = frameValue(plan.windowY, n);
         const x = frameValue(plan.cropX, n);
         const y = frameValue(plan.cropY, n);
-        assert.ok(x >= 0 && y >= 0 && x + f.w <= plan.scale.w && y + f.h <= plan.scale.h, key + ' frame ' + n);
+        assert.ok(windowX >= 0 && windowY >= 0 && windowX % 2 === 0 && windowY % 2 === 0, key + ' window at frame ' + n);
+        assert.ok(windowX + plan.window.w <= srcW && windowY + plan.window.h <= srcH, key + ' window at frame ' + n);
+        assert.ok(x >= 0 && y >= 0 && x + plan.fine.w <= plan.scale.w && y + plan.fine.h <= plan.scale.h, key + ' frame ' + n);
         const i = 60 + Math.min(n, 359);
-        const wantY = (path.cy[i] * srcH - plan.precrop.y) * (plan.scale.h / plan.precrop.h) - f.h / 2;
-        assert.ok(Math.abs(y - Math.min(Math.max(wantY, 0), plan.scale.h - f.h)) <= 1, key + ' y at frame ' + n);
+        const wantTop = path.cy[i] * srcH - (path.z[i] * srcH) / 2;
+        assert.ok(Math.abs(cropTop(plan, n) - wantTop) * outputPerSource(path, f, srcH) <= 0.5, key + ' y at frame ' + n);
       }
     }
   }
   // The climber goes up the wall, so the crop must actually move during the export.
   const f = FORMATS.reels;
-  const plan = toRenderPlan(buildCameraPath(climberSamples(), { duration: 16, srcW: 2160, srcH: 3840, outW: f.w, outH: f.h }), { srcW: 2160, srcH: 3840, outW: f.w, outH: f.h, start: 2, duration: 12 });
-  assert.ok(frameValue(plan.cropY, 0) - frameValue(plan.cropY, 300) > 200);
+  const path = buildCameraPath(climberSamples(), { duration: 16, srcW: 2160, srcH: 3840, outW: f.w, outH: f.h });
+  const plan = toRenderPlan(path, { srcW: 2160, srcH: 3840, outW: f.w, outH: f.h, start: 2, duration: 12 });
+  assert.ok((cropTop(plan, 0) - cropTop(plan, 300)) * outputPerSource(path, f, 3840) > 200);
+});
+
+test('a slow pan moves the picture in steps smaller than one output pixel', () => {
+  const f = FORMATS.reels;
+  const n = 300;
+  // 0.3 output pixels per frame: a crop that can only sit on whole pixels would stand still, then hop.
+  const z = 0.6;
+  const perFrame = (0.3 * z) / f.h;
+  const path = { fps: 30, n, cx: new Float32Array(n).fill(0.5), cy: Float32Array.from({ length: n }, (_, i) => 0.4 + perFrame * i), z: new Float32Array(n).fill(z), wOverZ: 1 };
+  const plan = toRenderPlan(path, { srcW: 720, srcH: 960, outW: f.w, outH: f.h, start: 0, duration: 10 });
+  const scale = outputPerSource(path, f, 960);
+  let largest = 0;
+  for (let i = 1; i < n; i++) largest = Math.max(largest, (cropTop(plan, i) - cropTop(plan, i - 1)) * scale);
+  assert.ok(largest <= 0.75, `largest step ${largest} output pixels`);
 });
 
 test('climb detection finds the time off the ground', () => {

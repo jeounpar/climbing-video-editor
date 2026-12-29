@@ -88,10 +88,10 @@ function musicChain(music, inputIndex, duration, label) {
     `volume=${music.volume.toFixed(3)},afade=t=out:st=${(duration - fade).toFixed(3)}:d=${fade.toFixed(3)},aresample=48000[${label}]`;
 }
 
-// clip: { src, hasAudio, start, duration, precrop{w,h,x,y}, scale{w,h}, cropX, cropY (per-frame expressions),
+// clip: { src, hasAudio, start, duration, window{w,h}, scale{w,h}, fine{w,h}, windowX, windowY, cropX, cropY (per-frame expressions),
 //         outW, outH, graphFile, labelFile, originalVolume, music?: { file, offset, volume }, outFile }
 async function renderClip(clip, onProgress, onChild) {
-  const { precrop: pc, scale, outW, outH, duration } = clip;
+  const { window, scale, fine, outW, outH, duration } = clip;
   const fps = clip.fps === 60 ? 60 : 30;
   const args = ['-nostdin', '-y', '-ss', clip.start.toFixed(3), '-t', (duration + 0.5).toFixed(3), '-i', clip.src];
   let next = 1;
@@ -107,8 +107,10 @@ async function renderClip(clip, onProgress, onChild) {
   }
   const graph = [];
   let v =
-    `[0:v]fps=${fps},setpts=PTS-STARTPTS,crop=${pc.w}:${pc.h}:${pc.x}:${pc.y},` +
-    `scale=${scale.w}:${scale.h}:flags=bicubic,crop=${outW}:${outH}:'${clip.cropX}':'${clip.cropY}',setsar=1`;
+    `[0:v]fps=${fps},setpts=PTS-STARTPTS,crop=${window.w}:${window.h}:'${clip.windowX}':'${clip.windowY}',` +
+    // 4:4:4 here: on 4:2:0 a crop can only start on even pixels, which shows as 2-pixel hops in a slow pan.
+    `scale=${scale.w}:${scale.h}:flags=bicubic,format=yuv444p,crop=${fine.w}:${fine.h}:'${clip.cropX}':'${clip.cropY}',` +
+    `scale=${outW}:${outH}:flags=bicubic,setsar=1`;
   if (labelIdx >= 0) {
     graph.push(v + '[base]');
     graph.push(`[${labelIdx}:v]format=rgba,fade=t=in:st=0:d=0.25:alpha=1,fade=t=out:st=1.9:d=0.4:alpha=1[label]`);

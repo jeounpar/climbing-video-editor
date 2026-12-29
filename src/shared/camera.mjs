@@ -320,10 +320,13 @@ export function frameExpression(values) {
   return build(0, runs.length);
 }
 
+// The moving crop sits on a grid this many times finer than the output's pixels.
+const FINE = 2;
+
 /**
  * Turns a camera path into what FFmpeg needs for [start, start+duration):
- * a fixed pre-crop around everything the camera will see, one resize (the zoom is fixed),
- * and a fixed-size crop whose position is given per frame.
+ * a window of whole source pixels that follows the camera, one resize (the zoom is fixed),
+ * and a crop inside the enlarged window that places the picture between source pixels.
  */
 export function toRenderPlan(path, { srcW, srcH, outW, outH, start, duration }) {
   const { fps } = path;
@@ -331,29 +334,35 @@ export function toRenderPlan(path, { srcW, srcH, outW, outH, start, duration }) 
   const count = Math.max(1, Math.min(Math.round(duration * fps), path.n - first));
   const ch = path.z[first] * srcH;
   const cw = ch * (outW / outH);
-  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-  for (let i = first; i < first + count; i++) {
-    x0 = Math.min(x0, path.cx[i] * srcW - cw / 2);
-    x1 = Math.max(x1, path.cx[i] * srcW + cw / 2);
-    y0 = Math.min(y0, path.cy[i] * srcH - ch / 2);
-    y1 = Math.max(y1, path.cy[i] * srcH + ch / 2);
-  }
-  const px = clamp(Math.floor((x0 - 2) / 2) * 2, 0, srcW - 2);
-  const py = clamp(Math.floor((y0 - 2) / 2) * 2, 0, srcH - 2);
-  const precrop = {
-    x: px,
-    y: py,
-    w: Math.min(even(Math.ceil(x1 + 2 - px)), Math.floor((srcW - px) / 2) * 2),
-    h: Math.min(even(Math.ceil(y1 + 2 - py)), Math.floor((srcH - py) / 2) * 2),
-  };
-  const scale = { w: Math.max(outW, even((precrop.w * outH) / ch)), h: Math.max(outH, even((precrop.h * outH) / ch)) };
-  const sx = scale.w / precrop.w;
-  const sy = scale.h / precrop.h;
+  const evenFloor = (v) => Math.floor(v / 2) * 2;
+  const window = { w: Math.min(even(Math.ceil(cw) + 4), evenFloor(srcW)), h: Math.min(even(Math.ceil(ch) + 4), evenFloor(srcH)) };
+  const fine = { w: outW * FINE, h: outH * FINE };
+  const scale = { w: Math.max(fine.w, even((window.w * fine.h) / ch)), h: Math.max(fine.h, even((window.h * fine.h) / ch)) };
+  const kx = scale.w / window.w;
+  const ky = scale.h / window.h;
+  const windowXs = [];
+  const windowYs = [];
   const xs = [];
   const ys = [];
   for (let i = first; i < first + count; i++) {
-    xs.push(clamp(Math.round((path.cx[i] * srcW - precrop.x) * sx - outW / 2), 0, scale.w - outW));
-    ys.push(clamp(Math.round((path.cy[i] * srcH - precrop.y) * sy - outH / 2), 0, scale.h - outH));
+    const left = path.cx[i] * srcW - cw / 2;
+    const top = path.cy[i] * srcH - ch / 2;
+    const windowX = clamp(evenFloor(left), 0, evenFloor(srcW - window.w));
+    const windowY = clamp(evenFloor(top), 0, evenFloor(srcH - window.h));
+    windowXs.push(windowX);
+    windowYs.push(windowY);
+    xs.push(clamp(Math.round((left - windowX) * kx), 0, scale.w - fine.w));
+    ys.push(clamp(Math.round((top - windowY) * ky), 0, scale.h - fine.h));
   }
-  return { precrop, scale, cropX: frameExpression(xs), cropY: frameExpression(ys), frames: count, duration: count / fps };
+  return {
+    window,
+    windowX: frameExpression(windowXs),
+    windowY: frameExpression(windowYs),
+    scale,
+    fine,
+    cropX: frameExpression(xs),
+    cropY: frameExpression(ys),
+    frames: count,
+    duration: count / fps,
+  };
 }
