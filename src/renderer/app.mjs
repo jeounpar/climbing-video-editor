@@ -54,7 +54,7 @@ function toast(text, { error = false, file = null } = {}) {
   el.append(p);
   if (file) {
     const b = document.createElement('button');
-    b.className = 'btn small';
+    b.className = 'btn primary';
     b.textContent = '폴더 열기';
     b.onclick = () => api.showInFolder(file);
     el.append(b);
