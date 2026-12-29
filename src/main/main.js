@@ -264,6 +264,12 @@ ipcMain.handle('cancel-export', (_e, jobId) => {
 
 ipcMain.handle('show-in-folder', (_e, file) => shell.showItemInFolder(file));
 
+// Resolves to an empty string, or to the reason the folder could not be opened.
+ipcMain.handle('open-folder', async (_e, dir) => {
+  await fsp.mkdir(dir, { recursive: true });
+  return shell.openPath(dir);
+});
+
 app.whenReady().then(() => {
   registerProtocol();
   createWindow();

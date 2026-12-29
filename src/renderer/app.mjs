@@ -772,6 +772,10 @@ function wire() {
       $('outDirBtn').textContent = dir;
     }
   };
+  $('openOutDirBtn').onclick = async () => {
+    const failure = await api.openFolder(state.outDir).catch((error) => String(error));
+    if (failure) toast('저장 폴더를 열지 못했습니다.', { error: true });
+  };
   $('exportOne').onclick = () => exportClips([activeClip()]);
   $('exportBatch').onclick = () => exportClips(checkedClips());
   $('exportCompile').onclick = () => exportCompilation(checkedClips());

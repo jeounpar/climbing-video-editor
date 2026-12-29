@@ -12,6 +12,7 @@ contextBridge.exposeInMainWorld('api', {
   exportJob: (job) => ipcRenderer.invoke('export', job),
   cancelExport: (jobId) => ipcRenderer.invoke('cancel-export', jobId),
   showInFolder: (file) => ipcRenderer.invoke('show-in-folder', file),
+  openFolder: (dir) => ipcRenderer.invoke('open-folder', dir),
   pathForFile: (file) => webUtils.getPathForFile(file),
   mediaUrl: (file) => 'app://app/__media/' + encodeURIComponent(file),
   onProgress: (fn) => ipcRenderer.on('progress', (_e, payload) => fn(payload)),
