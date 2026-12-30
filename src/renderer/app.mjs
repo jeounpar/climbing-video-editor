@@ -159,7 +159,9 @@ function autoCut(clip) {
 // What the colour-keep filter needs for a clip; redone when another person is picked.
 function refreshKeep(clip) {
   if (!clip.plate) return;
-  const kept = prepareKeep(clip.plate, targetSamples(clip), clip.holds, clip.pickedHold || null);
+  const kept = prepareKeep(clip.plate, targetSamples(clip), clip.holds, clip.chosen || null);
+  clip.auto = kept.auto;
+  clip.outline = null;
   clip.owner = kept.owner;
   clip.routeHue = kept.routeHue;
   clip.route = kept.route || null;
@@ -328,9 +330,8 @@ function updateStageInfo() {
   $('sourceTip').classList.toggle('hidden', !(clip && clip.status === 'ready' && (state.view === 'source' || canPickHold)));
   $('sourceTip').textContent = !canPickHold
     ? '따라갈 사람을 클릭하세요'
-    : clip.pickedHold
-      ? '같은 홀드를 다시 클릭하면 자동으로 돌아갑니다'
-      : state.view === 'source' ? '따라갈 사람이나 색을 남길 홀드를 클릭하세요' : '색을 남길 홀드를 클릭하세요';
+    : state.view === 'source' ? '사람 클릭: 따라갈 대상 · 홀드 클릭: 색 넣기/빼기' : '홀드를 클릭해 색을 남길 홀드를 넣거나 뺍니다';
+  $('holdResetBtn').classList.toggle('hidden', !(canPickHold && clip.chosen));
   canvas.classList.toggle('pick', state.view === 'source' || !!(state.gray && clip && clip.holds));
   if (!clip || !clip.meta) {
     $('stageInfo').textContent = '';
@@ -341,8 +342,8 @@ function updateStageInfo() {
   if (ready && clip.targetId && state.follow) parts.push(cameraPath(clip).style === 'dynamic' ? '다이나믹 문제 · 넓게, 빠르게 따라감' : '스태틱 문제 · 가깝게, 차분하게 따라감');
   if (ready && !state.follow) parts.push('화면 고정');
   if (ready && state.gray && !clip.plate) parts.push('카메라가 움직인 영상이라 흑백 필터를 쓸 수 없습니다');
-  if (ready && state.gray && clip.pickedHold) parts.unshift('고른 홀드의 색을 남기는 중');
-  if (ready && state.gray && clip.plate && !clip.routeHue) {
+  if (ready && state.gray && clip.chosen) parts.unshift(`직접 고른 홀드 ${clip.chosen.size}개`);
+  if (ready && state.gray && clip.plate && !clip.routeHue && !clip.chosen) {
     const plain = clip.route && { white: '흰색', black: '검은색' }[clip.route.kind];
     parts.push(plain ? `${plain} 홀드 루트라 등반자만 색을 남깁니다` : '홀드 색을 찾지 못해 등반자만 색을 남깁니다');
   }
@@ -448,50 +449,58 @@ function drawPicture(clip, sx, sy, sw, sh) {
   ctx.drawImage(layerCanvas, 0, 0);
 }
 
-// A white line with a dark edge around the hold the user picked, at the plate's size.
-function pickOutline(clip) {
-  const hold = clip.pickedHold;
-  if (clip.outline && clip.outline.hold === hold) return clip.outline.canvas;
+// The holds whose colour is kept now: the user's own choice, or the ones the app picked.
+const keptHolds = (clip) => clip.chosen || clip.auto || new Set();
+
+// White lines with a dark edge around the kept holds, at the plate's size.
+function holdOutlines(clip) {
+  if (clip.outline) return clip.outline;
   const { width, height } = clip.plate;
-  const id = clip.holds.indexOf(hold) + 1;
   const REACH = 6;
-  const left = Math.max(0, hold.left - REACH);
-  const top = Math.max(0, hold.top - REACH);
-  const w = Math.min(width - 1, hold.right + REACH) - left + 1;
-  const h = Math.min(height - 1, hold.bottom + REACH) - top + 1;
-  // distance from each pixel to the hold, in steps, up to REACH
-  const far = new Uint8Array(w * h).fill(255);
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (clip.owner[(y + top) * width + x + left] === id) far[y * w + x] = 0;
+  const on = new Uint8Array(clip.holds.length + 1);
+  for (const hold of keptHolds(clip)) on[clip.holds.indexOf(hold) + 1] = 1;
+  // steps from each pixel to the nearest kept hold, up to REACH
+  const far = new Uint8Array(width * height).fill(255);
+  let edge = [];
+  for (let at = 0; at < far.length; at++) if (clip.owner[at] && on[clip.owner[at]]) far[at] = 0;
+  for (let at = 0; at < far.length; at++) if (far[at] === 0) edge.push(at);
   for (let step = 1; step <= REACH; step++) {
-    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-      if (far[y * w + x] !== 255) continue;
-      const near = (dx, dy) => { const nx = x + dx, ny = y + dy; return nx >= 0 && ny >= 0 && nx < w && ny < h && far[ny * w + nx] === step - 1; };
-      if (near(-1, 0) || near(1, 0) || near(0, -1) || near(0, 1)) far[y * w + x] = step;
+    const next = [];
+    for (const at of edge) {
+      const x = at % width;
+      for (const to of [x > 0 ? at - 1 : -1, x < width - 1 ? at + 1 : -1, at - width, at + width]) {
+        if (to < 0 || to >= far.length || far[to] !== 255) continue;
+        far[to] = step;
+        next.push(to);
+      }
     }
+    edge = next;
   }
-  const part = document.createElement('canvas');
-  part.width = w;
-  part.height = h;
-  const image = new ImageData(w, h);
-  for (let i = 0; i < w * h; i++) {
+  const picture = document.createElement('canvas');
+  picture.width = width;
+  picture.height = height;
+  const image = new ImageData(width, height);
+  for (let i = 0; i < far.length; i++) {
     const d = far[i];
     if (d < 1 || d > REACH) continue;
     const white = d >= 2 && d <= 4;
     image.data[i * 4] = image.data[i * 4 + 1] = image.data[i * 4 + 2] = white ? 255 : 0;
     image.data[i * 4 + 3] = white ? 255 : d === 6 ? 90 : 190;
   }
-  part.getContext('2d').putImageData(image, 0, 0);
-  clip.outline = { hold, canvas: part, left, top };
-  return part;
+  picture.getContext('2d').putImageData(image, 0, 0);
+  clip.outline = picture;
+  return picture;
 }
 
-function drawPickOutline(clip, crop) {
-  if (!grayOn(clip) || !clip.pickedHold || !clip.owner) return;
-  const part = pickOutline(clip);
+// Shown while choosing: when paused, in the source view, and for a moment after a click.
+let outlineUntil = 0;
+
+function drawHoldOutlines(clip, crop) {
+  if (!grayOn(clip) || !clip.owner) return;
+  if (!(video.paused || state.view === 'source' || performance.now() < outlineUntil)) return;
+  const picture = holdOutlines(clip);
   const { width, height } = clip.plate;
-  const kx = canvas.width / (crop.w * width);
-  const ky = canvas.height / (crop.h * height);
-  ctx.drawImage(part, (clip.outline.left - crop.x * width) * kx, (clip.outline.top - crop.y * height) * ky, part.width * kx, part.height * ky);
+  ctx.drawImage(picture, crop.x * width, crop.y * height, crop.w * width, crop.h * height, 0, 0, canvas.width, canvas.height);
 }
 
 // The part of the source picture now on the canvas, as shares of the source.
@@ -523,14 +532,14 @@ function draw() {
     const sy = clamp(path.cy[i] * vh - sh / 2, 0, vh - sh);
     drawPicture(clip, sx, sy, sw, sh);
     lastCrop = { x: sx / vw, y: sy / vh, w: sw / vw, h: sh / vh };
-    drawPickOutline(clip, lastCrop);
+    drawHoldOutlines(clip, lastCrop);
     if (f.safe && state.safe) drawSafeZone(f.safe);
   } else {
     fitCanvas(vw / vh);
     if (ready) drawPicture(clip, 0, 0, vw, vh);
     else ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
     lastCrop = { x: 0, y: 0, w: 1, h: 1 };
-    if (ready) drawPickOutline(clip, lastCrop);
+    if (ready) drawHoldOutlines(clip, lastCrop);
     if (ready) drawSourceOverlay(clip);
   }
   updateTransport(clip);
@@ -859,6 +868,14 @@ function wire() {
     for (const control of [...$('presets').children, $('smooth'), $('shake'), $('zoom')]) control.disabled = !state.follow;
     updateStageInfo();
   };
+  $('holdResetBtn').onclick = () => {
+    const clip = activeClip();
+    if (!clip || !clip.chosen) return;
+    clip.chosen = null;
+    outlineUntil = performance.now() + 2500;
+    refreshKeep(clip);
+    updateStageInfo();
+  };
   $('gray').onchange = (e) => {
     state.gray = e.target.checked;
     updateStageInfo();
@@ -929,14 +946,16 @@ function wire() {
     const r = canvas.getBoundingClientRect();
     const x = lastCrop.x + ((e.clientX - r.left) / r.width) * lastCrop.w;
     const y = lastCrop.y + ((e.clientY - r.top) / r.height) * lastCrop.h;
-    // With the colour-keep filter on, a click on a hold makes its colour the one to keep; the same hold again
-    // hands the choice back to the app.
+    // With the colour-keep filter on, a click on a hold puts it among the kept holds or takes it out. The first
+    // click starts from the holds the app picked.
     if (grayOn(clip) && clip.owner) {
       const { width, height } = clip.plate;
       const index = clip.owner[clamp(Math.floor(y * height), 0, height - 1) * width + clamp(Math.floor(x * width), 0, width - 1)];
       if (index) {
         const hold = clip.holds[index - 1];
-        clip.pickedHold = clip.pickedHold === hold ? null : hold;
+        clip.chosen = clip.chosen || new Set(clip.auto);
+        if (!clip.chosen.delete(hold)) clip.chosen.add(hold);
+        outlineUntil = performance.now() + 2500;
         refreshKeep(clip);
         updateStageInfo();
         return;

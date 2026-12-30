@@ -2,7 +2,7 @@
 // Works on a still-camera clip, from a "plate": the scene with the climber removed.
 // Pictures are RGBA bytes, row by row; masks are one byte per pixel, 0 or 255.
 
-import { colourHolds, pickRoute, routeOfHold, routeMask } from './holds.mjs';
+import { colourHolds, pickRoute, onRoute, holdsMask } from './holds.mjs';
 
 const BINS = 36; // hue bins of 10 degrees
 const VIVID = 110; // saturation a pixel needs to count when looking for the route colour
@@ -277,19 +277,21 @@ export function climberWindowAt(samples, time, size, width, height) {
 /**
  * Everything the filter needs for one clip and one climber.
  * @param holds  holds found on the plate by the model (renderer/holdmodel.mjs), or null to go by colour alone
- * @param picked a hold the user pointed at: its colour is the route; null to work the route out
- * @returns { routeHue, route, mask, windowSize, byModel, owner }
- *          routeHue is null when the route has no colour to keep; owner maps each pixel to its hold (index + 1)
+ * @param chosen Set of holds the user chose to keep; null to keep the holds of the route worked out
+ * @returns { routeHue, route, mask, windowSize, byModel, owner, auto }
+ *          routeHue is null when the route has no colour to keep; owner maps each pixel to its hold (index + 1);
+ *          auto is the Set of holds the app would keep by itself
  */
-export function prepareKeep(plate, samples, holds = null, picked = null) {
+export function prepareKeep(plate, samples, holds = null, chosen = null) {
   const windowSize = climberWindowSize(samples, plate.width, plate.height);
   if (!holds) {
     const routeHue = pickRouteHue(plate, samples);
-    return { routeHue, mask: buildKeepMask(plate, routeHue), windowSize, byModel: false, owner: null };
+    return { routeHue, mask: buildKeepMask(plate, routeHue), windowSize, byModel: false, owner: null, auto: null };
   }
   const owner = colourHolds(plate, holds);
-  const route = picked ? routeOfHold(holds, picked) : pickRoute(holds, samples);
+  const route = pickRoute(holds, samples);
   const coloured = route && route.kind === 'colour';
   const routeHue = coloured ? { low: route.low, high: route.high } : null;
-  return { routeHue, route, mask: routeMask(plate, holds, owner, route), windowSize, byModel: true, owner };
+  const auto = new Set(coloured ? holds.filter((hold) => onRoute(hold, route)) : []);
+  return { routeHue, route, mask: holdsMask(plate, holds, owner, chosen || auto), windowSize, byModel: true, owner, auto };
 }

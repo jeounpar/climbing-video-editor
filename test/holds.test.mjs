@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { decodeHolds, rasterizeHolds, colourHolds, hueGroups, pickRoute, routeOfHold, onRoute, routeMask } from '../src/shared/holds.mjs';
+import { decodeHolds, rasterizeHolds, colourHolds, hueGroups, pickRoute, onRoute, routeMask } from '../src/shared/holds.mjs';
 import { prepareKeep } from '../src/shared/colorkeep.mjs';
 
 const WIDTH = 200;
@@ -130,14 +130,23 @@ test('no holds near the climber means no route', () => {
   assert.ok(routeMask(plate, holds, new Int32Array(WIDTH * HEIGHT), null).every((value) => value === 0));
 });
 
-test('pointing at a hold keeps its colour instead of the one worked out', () => {
+test('holds are chosen one by one, starting from the ones worked out', () => {
   const { plate, holds } = wall([...route(RED), ...elsewhere(PINK), ...elsewhere(WHITE).map((s) => ({ ...s, y: s.y + 25 }))]);
+  const auto = prepareKeep(plate, climber(), holds);
+  assert.deepEqual([...auto.auto], holds.slice(0, 6), 'the red route');
   const pink = holds[6];
-  const kept = prepareKeep(plate, climber(), holds, pink);
-  assert.ok(onRoute(pink, kept.route) && !onRoute(holds[0], kept.route));
-  assert.equal(kept.mask[(30 + 7) * WIDTH + 8 + 7], 255, 'the pink hold');
-  assert.equal(kept.mask[257 * WIDTH + 87], 0, 'a red hold');
-  assert.equal(kept.owner[(30 + 7) * WIDTH + 8 + 7], 7, 'the click lands on that hold');
-  assert.deepEqual(routeOfHold(holds, holds[10]), { kind: 'white' });
-  assert.ok(prepareKeep(plate, climber(), holds, holds[10]).mask.every((value) => value === 0), 'a white hold has no colour to keep');
+  const white = holds[10];
+  assert.equal(auto.owner[(30 + 7) * WIDTH + 8 + 7], 7, 'a click there lands on the pink hold');
+  const chosen = new Set(auto.auto);
+  chosen.delete(holds[0]);
+  chosen.add(pink);
+  chosen.add(white);
+  const kept = prepareKeep(plate, climber(), holds, chosen);
+  const middle = (hold) => kept.mask[Math.floor((hold.top + hold.bottom) / 2) * WIDTH + Math.floor((hold.left + hold.right) / 2)];
+  assert.equal(middle(pink), 255, 'the pink hold added');
+  assert.equal(middle(white), 255, 'a white hold can be kept too');
+  assert.equal(middle(holds[0]), 0, 'the red hold taken out');
+  assert.equal(middle(holds[1]), 255, 'the other red holds stay');
+  assert.equal(middle(holds[7]), 0, 'the other pink holds are not pulled in');
+  assert.deepEqual([...kept.auto], holds.slice(0, 6), 'what the app would pick is still reported');
 });

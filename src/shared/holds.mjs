@@ -287,27 +287,26 @@ export function pickRoute(holds, samples) {
   return best;
 }
 
-/** The colour a given hold belongs to, as a route: for when the user points at a hold. */
-export function routeOfHold(holds, hold) {
-  if (hold.kind !== 'colour') return { kind: hold.kind };
-  const range = hueGroups(holds).find((group) => inHues(hold.hue, group));
-  return range ? { kind: 'colour', ...range } : null;
-}
-
 export const onRoute = (hold, route) => !!route && hold.kind === route.kind && (route.kind !== 'colour' || inHues(hold.hue, route));
 
+/** Mask of the route's holds: see holdsMask. */
+export function routeMask(plate, holds, owner, route) {
+  if (!route || route.kind !== 'colour') return new Uint8Array(plate.width * plate.height);
+  return holdsMask(plate, holds, owner, new Set(holds.filter((hold) => onRoute(hold, route))));
+}
+
 /**
- * Mask of the route's holds. Inside a hold the model's outline decides, so chalked and shaded parts stay;
+ * Mask of the chosen holds. Inside a hold the model's outline decides, so chalked and shaded parts stay;
  * at the rim the hold's own colour decides, so the edge sits on the real edge.
+ * @param chosen Set of holds
  * @returns Uint8Array, 255 where colour is kept
  */
-export function routeMask(plate, holds, owner, route) {
+export function holdsMask(plate, holds, owner, chosen) {
   const { data, width, height } = plate;
   const keep = new Uint8Array(width * height);
-  if (!route || route.kind !== 'colour') return keep;
   const RIM = 3;
   holds.forEach((hold, index) => {
-    if (!onRoute(hold, route)) return;
+    if (!chosen.has(hold)) return;
     const span = hold.right - hold.left;
     const inMask = (x, y) => x >= hold.left && x < hold.right && y >= hold.top && y < hold.bottom && hold.mask[(y - hold.top) * span + x - hold.left] > 0;
     for (let y = Math.max(0, hold.top - RIM); y < Math.min(height, hold.bottom + RIM); y++) {
@@ -323,7 +322,7 @@ export function routeMask(plate, holds, owner, route) {
         // rim, or just outside the outline: only what has the hold's colour
         let close = inside;
         for (let dy = -RIM; dy <= RIM && !close; dy++) for (let dx = -RIM; dx <= RIM && !close; dx++) close = inMask(x + dx, y + dy);
-        if (!close || (owner[at] && owner[at] !== index + 1)) continue;
+        if (!close || hold.kind !== 'colour' || (owner[at] && owner[at] !== index + 1)) continue;
         const [hue, saturation, value] = hsv(data[at * 4], data[at * 4 + 1], data[at * 4 + 2]);
         // as vivid as the hold itself: a wall of the same hue (plywood behind a yellow hold) is paler
         if (saturation >= Math.max(VIVID, hold.sat * 0.6) && value >= DARK && hueGap(hue, hold.hue) <= 18) keep[at] = 255;
