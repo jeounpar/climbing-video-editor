@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { decodeHolds, rasterizeHolds, colourHolds, hueGroups, pickRoute, onRoute, routeMask } from '../src/shared/holds.mjs';
+import { decodeHolds, rasterizeHolds, colourHolds, hueGroups, pickRoute, routeOfHold, onRoute, routeMask } from '../src/shared/holds.mjs';
 import { prepareKeep } from '../src/shared/colorkeep.mjs';
 
 const WIDTH = 200;
@@ -128,4 +128,16 @@ test('no holds near the climber means no route', () => {
   colourHolds(plate, holds);
   assert.equal(pickRoute(holds, climber().map((s) => ({ ...s, y: 0.9, h: 0.1, w: 0.1 }))), null);
   assert.ok(routeMask(plate, holds, new Int32Array(WIDTH * HEIGHT), null).every((value) => value === 0));
+});
+
+test('pointing at a hold keeps its colour instead of the one worked out', () => {
+  const { plate, holds } = wall([...route(RED), ...elsewhere(PINK), ...elsewhere(WHITE).map((s) => ({ ...s, y: s.y + 25 }))]);
+  const pink = holds[6];
+  const kept = prepareKeep(plate, climber(), holds, pink);
+  assert.ok(onRoute(pink, kept.route) && !onRoute(holds[0], kept.route));
+  assert.equal(kept.mask[(30 + 7) * WIDTH + 8 + 7], 255, 'the pink hold');
+  assert.equal(kept.mask[257 * WIDTH + 87], 0, 'a red hold');
+  assert.equal(kept.owner[(30 + 7) * WIDTH + 8 + 7], 7, 'the click lands on that hold');
+  assert.deepEqual(routeOfHold(holds, holds[10]), { kind: 'white' });
+  assert.ok(prepareKeep(plate, climber(), holds, holds[10]).mask.every((value) => value === 0), 'a white hold has no colour to keep');
 });

@@ -287,6 +287,13 @@ export function pickRoute(holds, samples) {
   return best;
 }
 
+/** The colour a given hold belongs to, as a route: for when the user points at a hold. */
+export function routeOfHold(holds, hold) {
+  if (hold.kind !== 'colour') return { kind: hold.kind };
+  const range = hueGroups(holds).find((group) => inHues(hold.hue, group));
+  return range ? { kind: 'colour', ...range } : null;
+}
+
 export const onRoute = (hold, route) => !!route && hold.kind === route.kind && (route.kind !== 'colour' || inHues(hold.hue, route));
 
 /**

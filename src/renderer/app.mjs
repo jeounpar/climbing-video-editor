@@ -159,7 +159,8 @@ function autoCut(clip) {
 // What the colour-keep filter needs for a clip; redone when another person is picked.
 function refreshKeep(clip) {
   if (!clip.plate) return;
-  const kept = prepareKeep(clip.plate, targetSamples(clip), clip.holds);
+  const kept = prepareKeep(clip.plate, targetSamples(clip), clip.holds, clip.pickedHold || null);
+  clip.owner = kept.owner;
   clip.routeHue = kept.routeHue;
   clip.route = kept.route || null;
   clip.keep = kept.mask;
@@ -323,8 +324,14 @@ function updateStageInfo() {
   const fpsNote = state.fps === 'auto' ? (clip && clip.meta ? `${exportFps([clip])}fps` : '원본에 맞춘 30 또는 60fps') : `${state.fps}fps`;
   $('formatHint').textContent = `${f.w}×${f.h}, H.264 MP4, ${fpsNote}로 저장됩니다.` + (f.safe ? ' 릴스 화면의 버튼과 글에 가려지는 부분을 안전 영역으로 표시합니다.' : '');
   $('safeToggleWrap').classList.toggle('hidden', !f.safe || state.view !== 'result');
-  $('sourceTip').classList.toggle('hidden', !(state.view === 'source' && clip && clip.status === 'ready'));
-  canvas.classList.toggle('pick', state.view === 'source');
+  const canPickHold = !!(state.gray && clip && clip.status === 'ready' && clip.holds);
+  $('sourceTip').classList.toggle('hidden', !(clip && clip.status === 'ready' && (state.view === 'source' || canPickHold)));
+  $('sourceTip').textContent = !canPickHold
+    ? '따라갈 사람을 클릭하세요'
+    : clip.pickedHold
+      ? '같은 홀드를 다시 클릭하면 자동으로 돌아갑니다'
+      : state.view === 'source' ? '따라갈 사람이나 색을 남길 홀드를 클릭하세요' : '색을 남길 홀드를 클릭하세요';
+  canvas.classList.toggle('pick', state.view === 'source' || !!(state.gray && clip && clip.holds));
   if (!clip || !clip.meta) {
     $('stageInfo').textContent = '';
     return;
@@ -334,6 +341,7 @@ function updateStageInfo() {
   if (ready && clip.targetId && state.follow) parts.push(cameraPath(clip).style === 'dynamic' ? '다이나믹 문제 · 넓게, 빠르게 따라감' : '스태틱 문제 · 가깝게, 차분하게 따라감');
   if (ready && !state.follow) parts.push('화면 고정');
   if (ready && state.gray && !clip.plate) parts.push('카메라가 움직인 영상이라 흑백 필터를 쓸 수 없습니다');
+  if (ready && state.gray && clip.pickedHold) parts.unshift('고른 홀드의 색을 남기는 중');
   if (ready && state.gray && clip.plate && !clip.routeHue) {
     const plain = clip.route && { white: '흰색', black: '검은색' }[clip.route.kind];
     parts.push(plain ? `${plain} 홀드 루트라 등반자만 색을 남깁니다` : '홀드 색을 찾지 못해 등반자만 색을 남깁니다');
@@ -440,6 +448,9 @@ function drawPicture(clip, sx, sy, sw, sh) {
   ctx.drawImage(layerCanvas, 0, 0);
 }
 
+// The part of the source picture now on the canvas, as shares of the source.
+let lastCrop = { x: 0, y: 0, w: 1, h: 1 };
+
 function draw() {
   requestAnimationFrame(draw);
   const clip = activeClip();
@@ -465,10 +476,13 @@ function draw() {
     const sx = clamp(path.cx[i] * vw - sw / 2, 0, vw - sw);
     const sy = clamp(path.cy[i] * vh - sh / 2, 0, vh - sh);
     drawPicture(clip, sx, sy, sw, sh);
+    lastCrop = { x: sx / vw, y: sy / vh, w: sw / vw, h: sh / vh };
     if (f.safe && state.safe) drawSafeZone(f.safe);
   } else {
     fitCanvas(vw / vh);
-    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    if (ready) drawPicture(clip, 0, 0, vw, vh);
+    else ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    lastCrop = { x: 0, y: 0, w: 1, h: 1 };
     if (ready) drawSourceOverlay(clip);
   }
   updateTransport(clip);
@@ -863,10 +877,24 @@ function wire() {
 
   canvas.addEventListener('click', (e) => {
     const clip = activeClip();
-    if (state.view !== 'source' || !clip || clip.status !== 'ready') return;
+    if (!clip || clip.status !== 'ready') return;
     const r = canvas.getBoundingClientRect();
-    const x = (e.clientX - r.left) / r.width;
-    const y = (e.clientY - r.top) / r.height;
+    const x = lastCrop.x + ((e.clientX - r.left) / r.width) * lastCrop.w;
+    const y = lastCrop.y + ((e.clientY - r.top) / r.height) * lastCrop.h;
+    // With the colour-keep filter on, a click on a hold makes its colour the one to keep; the same hold again
+    // hands the choice back to the app.
+    if (grayOn(clip) && clip.owner) {
+      const { width, height } = clip.plate;
+      const index = clip.owner[clamp(Math.floor(y * height), 0, height - 1) * width + clamp(Math.floor(x * width), 0, width - 1)];
+      if (index) {
+        const hold = clip.holds[index - 1];
+        clip.pickedHold = clip.pickedHold === hold ? null : hold;
+        refreshKeep(clip);
+        updateStageInfo();
+        return;
+      }
+    }
+    if (state.view !== 'source') return;
     let best = null;
     let bestD = Infinity;
     for (const tr of clip.tracks) {

@@ -45,7 +45,7 @@ The app's interface is in Korean.
 - **Whole body in the shot**: the zoom is set once per clip, wide enough for the widest pose and for a swing, so the picture never pumps in and out and the climber is not cut off during fast moves.
 - **Static or dynamic**: the app looks at how fast the climber moves and frames dynamic problems (dynos, swings) wider with a quicker camera. The preview shows which one it chose.
 - **Camera feel**: choose calm, natural, or lively, or set follow smoothness, hand-held sway, and zoom yourself.
-- **Black-and-white filter**: keeps the climber and the holds of the route they are climbing in color and turns everything else gray. The app finds every hold and volume on the wall, works out which color the climber is using, and keeps exactly those holds, chalk marks included. Needs a video from a camera that stands still.
+- **Black-and-white filter**: keeps the climber and the holds of the route they are climbing in color and turns everything else gray. The app finds every hold and volume on the wall, works out which color the climber is using, and keeps exactly those holds, chalk marks included. If it picks the wrong color, click a hold of the color you want and every hold of that color is kept instead; click the same hold again to go back to automatic. Needs a video from a camera that stands still.
 - **Formats**: Reels 9:16 (1080×1920), posts 4:5 (1080×1350), 3:4 (1080×1440), and 1:1 (1080×1080). Saved as H.264 MP4.
 - **Frame rate**: auto (60 fps when the source is 60 fps, otherwise 30), 30, or 60.
 - **Reels safe zone**: shows the parts of a reel that Instagram covers with the account name, caption, and buttons.
