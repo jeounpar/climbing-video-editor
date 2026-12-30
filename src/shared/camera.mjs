@@ -142,6 +142,19 @@ function swingEnvelope(path, typicalBody, aspect) {
   return heights.sort((a, b) => a - b)[heights.length - 3];
 }
 
+// Camera that does not move: as wide as the source allows, centred on where the climber goes.
+function fixedFraming(out, samples, range) {
+  const kept = samples.filter((s) => s.t >= range.start && s.t <= range.end);
+  const used = kept.length ? kept : samples;
+  if (!used.length) return out;
+  const middle = (values) => (Math.min(...values) + Math.max(...values)) / 2;
+  const halfW = (out.z[0] * out.wOverZ) / 2;
+  const halfH = out.z[0] / 2;
+  out.cx.fill(clampMid(middle(used.map((s) => s.x)), halfW, 1 - halfW));
+  out.cy.fill(clampMid(middle(used.map((s) => s.y)), halfH, 1 - halfH));
+  return out;
+}
+
 // A camera operator holds the shot while the subject stays inside a comfort zone and only
 // re-frames when they leave it: move just enough to keep the target within +-zone.
 function holdAndFollow(target, zone) {
@@ -188,7 +201,8 @@ function contain(x, y, w, h, envelope, now, srcW, srcH) {
 /**
  * @param samples  target track samples [{t,x,y,w,h}], normalized to the source frame
  * @param opts     { duration, srcW, srcH, outW, outH, smooth 0..1, shake 0..1, zoom 0..1,
- *                   style 'auto'|'dynamic'|'static', range {start,end} the part that will be kept }
+ *                   style 'auto'|'dynamic'|'static', range {start,end} the part that will be kept,
+ *                   follow false for a camera that stays put }
  * @returns { fps, n, cx, cy, z, wOverZ, style } where z is crop height / source height and
  *          z * wOverZ is crop width / source width.
  */
@@ -203,6 +217,8 @@ export function buildCameraPath(samples, opts) {
   const n = Math.max(1, Math.round(duration * fps));
   const maxH = Math.min(srcH, srcW / aspect);
   const out = { fps, n, cx: new Float32Array(n).fill(0.5), cy: new Float32Array(n).fill(0.5), z: new Float32Array(n).fill(maxH / srcH), wOverZ, style: 'static' };
+
+  if (opts.follow === false) return fixedFraming(out, samples, opts.range || { start: 0, end: duration });
 
   const path = dropGlitches(samples.map((s) => ({ t: s.t, x: s.x * srcW, y: s.y * srcH, w: s.w * srcW, h: s.h * srcH })));
   if (!path.length) return out;

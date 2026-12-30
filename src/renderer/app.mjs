@@ -23,6 +23,7 @@ const state = {
   smooth: 60,
   shake: 12,
   zoom: 50,
+  follow: true,
   safe: true,
   labels: true,
   originalVolume: 100,
@@ -257,7 +258,7 @@ function exportFps(clips) {
 
 function cameraPath(clip, fps = exportFps([clip]), formatKey = state.format) {
   const f = FORMATS[formatKey];
-  const key = [fps, formatKey, state.smooth, state.shake, state.zoom, clip.targetId, clip.duration, clip.trim.start, clip.trim.end].join('|');
+  const key = [fps, formatKey, state.follow, state.smooth, state.shake, state.zoom, clip.targetId, clip.duration, clip.trim.start, clip.trim.end].join('|');
   if (clip.pathCache && clip.pathCache.key === key) return clip.pathCache.path;
   const path = buildCameraPath(targetSamples(clip), {
     duration: clip.duration,
@@ -269,6 +270,7 @@ function cameraPath(clip, fps = exportFps([clip]), formatKey = state.format) {
     smooth: state.smooth / 100,
     shake: state.shake / 100,
     zoom: state.zoom / 100,
+    follow: state.follow,
     range: clip.trim,
   });
   clip.pathCache = { key, path };
@@ -310,7 +312,8 @@ function updateStageInfo() {
     return;
   }
   const parts = [`${clip.meta.width}×${clip.meta.height}`, fmtTime(clip.meta.duration)];
-  if (clip.status === 'ready' && clip.targetId) parts.push(cameraPath(clip).style === 'dynamic' ? '다이나믹 문제 · 넓게, 빠르게 따라감' : '스태틱 문제 · 가깝게, 차분하게 따라감');
+  if (clip.status === 'ready' && clip.targetId && state.follow) parts.push(cameraPath(clip).style === 'dynamic' ? '다이나믹 문제 · 넓게, 빠르게 따라감' : '스태틱 문제 · 가깝게, 차분하게 따라감');
+  if (clip.status === 'ready' && !state.follow) parts.push('화면 고정');
   if (clip.status === 'ready' && !clip.climbFound) parts.push('등반 구간을 자동으로 찾지 못해 전체를 사용합니다');
   if (clip.meta.hdr) parts.push('HDR 영상은 색이 다소 옅게 나올 수 있습니다');
   $('stageInfo').textContent = parts.join(' · ');
@@ -677,6 +680,12 @@ function wire() {
     if (!v) return;
     state.fps = v === 'auto' ? 'auto' : Number(v);
     for (const b of $('fpsMode').children) b.classList.toggle('active', b === e.target);
+    updateStageInfo();
+  };
+
+  $('follow').onchange = (e) => {
+    state.follow = e.target.checked;
+    for (const control of [...$('presets').children, $('smooth'), $('shake'), $('zoom')]) control.disabled = !state.follow;
     updateStageInfo();
   };
 

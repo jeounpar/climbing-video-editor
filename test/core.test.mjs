@@ -180,3 +180,15 @@ test('the still-camera ghost that started first is joined after the climber, not
   const other = { id: 3, samples: all.map((s) => ({ t: s.t, x: 0.45, y: 0.5, w: 0.08, h: 0.16 })) };
   assert.equal(stitch([other, before]).length, 2);
 });
+
+test('with following off the camera stays put and still frames the climb', () => {
+  const f = FORMATS.reels;
+  const samples = climberSamples();
+  const path = buildCameraPath(samples, { duration: 16, srcW: 1920, srcH: 1080, outW: f.w, outH: f.h, follow: false, shake: 0.4 });
+  assert.equal(path.n, 480);
+  assert.ok(path.cx.every((value) => value === path.cx[0]) && path.cy.every((value) => value === path.cy[0]));
+  const halfW = (path.z[0] * path.wOverZ) / 2;
+  assert.ok(path.cx[0] - halfW >= -1e-6 && path.cx[0] + halfW <= 1 + 1e-6);
+  const xs = samples.map((s) => s.x);
+  assert.ok(Math.abs(path.cx[0] - (Math.min(...xs) + Math.max(...xs)) / 2) < 0.01);
+});
