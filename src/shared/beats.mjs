@@ -60,7 +60,6 @@ export function detectBeats(pcm, sampleRate) {
     }
     return { phase, sum };
   };
-  let bestPhase = 0;
   let bestSum = -1;
   const coarse = bestBpm;
   for (let bpm = coarse * 0.97; bpm <= coarse * 1.03; bpm += 0.02) {
@@ -71,12 +70,10 @@ export function detectBeats(pcm, sampleRate) {
     }
   }
   const period = (60 / bestBpm) * rate;
-  bestPhase = comb(period, 0.25).phase;
+  const bestPhase = comb(period, 0.25).phase;
   const interval = 60 / bestBpm;
   const first = (bestPhase * hop + win / 2) / sampleRate;
-  const beats = [];
-  for (let t = first; t < pcm.length / sampleRate; t += interval) beats.push(t);
-  return { bpm: Math.round(bestBpm * 10) / 10, interval, first, beats };
+  return { bpm: Math.round(bestBpm * 10) / 10, interval, first };
 }
 
 // First beat at or after `offset` seconds.

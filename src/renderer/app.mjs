@@ -1,12 +1,11 @@
 import { analyzeVideo } from './analyze.mjs';
 import { pickTarget } from '../shared/tracker.mjs';
-import { FORMATS, buildCameraPath, detectClimb, toRenderPlan, frameExpression } from '../shared/camera.mjs';
+import { FORMATS, clamp, buildCameraPath, detectClimb, toRenderPlan, frameExpression } from '../shared/camera.mjs';
 import { MATTE, pickRouteHue, buildKeepMask, createMatte, climberWindowSize, climberWindowAt } from '../shared/colorkeep.mjs';
 import { detectBeats, snapToBeat, beatLength } from '../shared/beats.mjs';
 
 const api = window.api;
 const $ = (id) => document.getElementById(id);
-const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 const fmtTime = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
 const PRESETS = {
@@ -29,7 +28,7 @@ const state = {
   safe: true,
   labels: true,
   originalVolume: 100,
-  music: null, // { file, name, duration, grid, url }
+  music: null, // { file, name, duration, grid }
   musicOffset: 0,
   musicVolume: 80,
   beatSync: true,
@@ -125,7 +124,6 @@ async function pump() {
       });
       clip.tracks = result.tracks;
       clip.thumb = result.thumb;
-      clip.staticCamera = result.staticCamera;
       clip.plate = result.plate;
       clip.duration = Math.min(result.duration, clip.meta.duration || result.duration);
       const target = pickTarget(clip.tracks, clip.duration);
@@ -162,7 +160,6 @@ function refreshKeep(clip) {
   clip.routeHue = pickRouteHue(clip.plate, samples);
   clip.keep = buildKeepMask(clip.plate, clip.routeHue);
   clip.windowSize = climberWindowSize(samples, clip.plate.width, clip.plate.height);
-  clip.matte = clip.matte || createMatte(clip.plate);
   shown.clipId = null;
 }
 
@@ -273,9 +270,9 @@ function exportFps(clips) {
   return clips.some((c) => c && sourceFps(c) === 60) ? 60 : 30;
 }
 
-function cameraPath(clip, fps = exportFps([clip]), formatKey = state.format) {
-  const f = FORMATS[formatKey];
-  const key = [fps, formatKey, state.follow, state.smooth, state.shake, state.zoom, clip.targetId, clip.duration, clip.trim.start, clip.trim.end].join('|');
+function cameraPath(clip, fps = exportFps([clip])) {
+  const f = FORMATS[state.format];
+  const key = [fps, state.format, state.follow, state.smooth, state.shake, state.zoom, clip.targetId, clip.duration, clip.trim.start, clip.trim.end].join('|');
   if (clip.pathCache && clip.pathCache.key === key) return clip.pathCache.path;
   const path = buildCameraPath(targetSamples(clip), {
     duration: clip.duration,
@@ -329,11 +326,12 @@ function updateStageInfo() {
     return;
   }
   const parts = [`${clip.meta.width}×${clip.meta.height}`, fmtTime(clip.meta.duration)];
-  if (clip.status === 'ready' && clip.targetId && state.follow) parts.push(cameraPath(clip).style === 'dynamic' ? '다이나믹 문제 · 넓게, 빠르게 따라감' : '스태틱 문제 · 가깝게, 차분하게 따라감');
-  if (clip.status === 'ready' && !state.follow) parts.push('화면 고정');
-  if (clip.status === 'ready' && state.gray && !clip.plate) parts.push('카메라가 움직인 영상이라 흑백 필터를 쓸 수 없습니다');
-  if (clip.status === 'ready' && state.gray && clip.plate && !clip.routeHue) parts.push('홀드 색을 찾지 못해 등반자만 색을 남깁니다');
-  if (clip.status === 'ready' && !clip.climbFound) parts.push('등반 구간을 자동으로 찾지 못해 전체를 사용합니다');
+  const ready = clip.status === 'ready';
+  if (ready && clip.targetId && state.follow) parts.push(cameraPath(clip).style === 'dynamic' ? '다이나믹 문제 · 넓게, 빠르게 따라감' : '스태틱 문제 · 가깝게, 차분하게 따라감');
+  if (ready && !state.follow) parts.push('화면 고정');
+  if (ready && state.gray && !clip.plate) parts.push('카메라가 움직인 영상이라 흑백 필터를 쓸 수 없습니다');
+  if (ready && state.gray && clip.plate && !clip.routeHue) parts.push('홀드 색을 찾지 못해 등반자만 색을 남깁니다');
+  if (ready && !clip.climbFound) parts.push('등반 구간을 자동으로 찾지 못해 전체를 사용합니다');
   if (clip.meta.hdr) parts.push('HDR 영상은 색이 다소 옅게 나올 수 있습니다');
   $('stageInfo').textContent = parts.join(' · ');
 }
@@ -402,6 +400,7 @@ function updateMask(clip) {
   if (samples.length && clip.windowSize.w) {
     smallContext.drawImage(video, 0, 0, width, height);
     const corner = climberWindowAt(samples, video.currentTime, clip.windowSize, width, height);
+    clip.matte = clip.matte || createMatte(clip.plate);
     person = clip.matte(smallContext.getImageData(0, 0, width, height).data, { ...corner, ...clip.windowSize });
   }
   const alpha = shown.image.data;
@@ -428,7 +427,7 @@ function drawPicture(clip, sx, sy, sw, sh) {
   layerContext.globalCompositeOperation = 'copy';
   layerContext.drawImage(video, sx, sy, sw, sh, 0, 0, width, height);
   layerContext.globalCompositeOperation = 'destination-in';
-  layerContext.filter = `blur(${((1.5 * width) / sw).toFixed(1)}px)`;
+  layerContext.filter = `blur(${((MATTE.feather * width) / sw).toFixed(1)}px)`;
   layerContext.drawImage(maskCanvas, sx, sy, sw, sh, 0, 0, width, height);
   layerContext.filter = 'none';
   ctx.drawImage(layerCanvas, 0, 0);
@@ -463,7 +462,7 @@ function draw() {
   } else {
     fitCanvas(vw / vh);
     ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-    if (ready) drawSourceOverlay(clip, f);
+    if (ready) drawSourceOverlay(clip);
   }
   updateTransport(clip);
 }
@@ -476,7 +475,7 @@ function boxAt(track, t) {
   return Math.abs(best.t - t) < 0.6 ? best : null;
 }
 
-function drawSourceOverlay(clip, f) {
+function drawSourceOverlay(clip) {
   const { width: w, height: h } = canvas;
   const t = video.currentTime;
   const dpr = devicePixelRatio;
@@ -710,8 +709,7 @@ async function runJob(text, job) {
   $('jobProgress').style.width = '0%';
   $('jobBar').classList.remove('hidden');
   updateButtons();
-  const result = await api.exportJob({ ...job, jobId, outDir: state.outDir });
-  return result;
+  return api.exportJob({ ...job, jobId, outDir: state.outDir });
 }
 
 function endJob() {

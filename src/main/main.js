@@ -15,7 +15,6 @@ const MIME = {
   '.mjs': 'text/javascript; charset=utf-8',
   '.json': 'application/json',
   '.wasm': 'application/wasm',
-  '.tflite': 'application/octet-stream',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
   '.mp4': 'video/mp4',
@@ -163,22 +162,13 @@ ipcMain.handle('prepare-video', async (_e, { id, file }) => {
   const meta = await ff.probe(file);
   await fsp.mkdir(workDir(), { recursive: true });
   const proxy = path.join(workDir(), `proxy-${hashOf(file, stat)}.mp4`);
-  let cached = false;
-  try {
-    cached = (await fsp.stat(proxy)).size > 1000;
-  } catch {}
-  if (!cached) {
-    const tmp = proxy + '.part.mp4';
-    await ff.makeProxy(file, tmp, meta, (p) => send('progress', { id, stage: 'proxy', p }));
-    await fsp.rename(tmp, proxy);
-  }
+  await buildOnce(proxy, (part) => ff.makeProxy(file, part, meta, (p) => send('progress', { id, stage: 'proxy', p })));
   allow(proxy);
-  return { meta, proxy, name: path.basename(file) };
+  return { meta, proxy };
 });
 
 ipcMain.handle('load-music', async (_e, file) => {
-  const meta = await ff.probe(file).catch(() => null);
-  const pcm = await ff.decodePcm(file, 11025, 240);
+  const [meta, pcm] = await Promise.all([ff.probe(file).catch(() => null), ff.decodePcm(file, 11025, 240)]);
   allow(file);
   return { name: path.basename(file), duration: meta ? meta.duration : pcm.length / 11025, sampleRate: 11025, pcm };
 });
@@ -190,6 +180,14 @@ async function writeTemp(name, data) {
   const file = path.join(workDir(), name);
   await fsp.writeFile(file, data);
   return file;
+}
+
+// Builds into a side file first, so a run that dies midway never leaves a broken cache.
+async function buildOnce(file, build) {
+  if (await fsp.stat(file).then((found) => found.size > 1000, () => false)) return;
+  const part = file + '.part' + path.extname(file);
+  await build(part);
+  await fsp.rename(part, file);
 }
 
 async function uniquePath(dir, base) {
@@ -208,18 +206,13 @@ async function uniquePath(dir, base) {
 
 // Files the colour-keep filter needs: the mask of holds to keep, and the scene without the climber.
 async function prepareGray(jobId, clip, tag) {
-  const { width, height, window, matte, keepPng, sourceDuration } = clip.gray;
-  const keepFile = await writeTemp(`keep-${tag}.png`, Buffer.from(keepPng.split(',')[1], 'base64'));
-  if (!window) return { width, height, window, keepFile };
+  const { width, height, keepPng, sourceDuration } = clip.gray;
+  const gray = { ...clip.gray, keepFile: await writeTemp(`keep-${tag}.png`, Buffer.from(keepPng.split(',')[1], 'base64')) };
+  if (!gray.window) return gray;
   const stat = await fsp.stat(clip.src);
   const plateFile = path.join(workDir(), `plate-${hashOf(clip.src, stat)}-${width}x${height}.nut`);
-  const cached = await fsp.stat(plateFile).then((found) => found.size > 1000, () => false);
-  if (!cached) {
-    const partFile = plateFile + '.part.nut';
-    await ff.makePlate(clip.src, partFile, sourceDuration, width, height, (child) => jobs.set(jobId, child));
-    await fsp.rename(partFile, plateFile);
-  }
-  return { width, height, window, matte, keepFile, plateFile };
+  await buildOnce(plateFile, (part) => ff.makePlate(clip.src, part, sourceDuration, width, height, (child) => jobs.set(jobId, child)));
+  return { ...gray, plateFile };
 }
 
 async function renderClip(jobId, clip, outFile, onProgress) {
@@ -249,7 +242,7 @@ ipcMain.handle('export', async (_e, job) => {
   const temps = [];
   try {
     if (job.clips.length === 1) {
-      await renderClip(job.jobId, { ...job.clips[0], music: job.music }, outFile, (sec) => report(sec));
+      await renderClip(job.jobId, { ...job.clips[0], music: job.music }, outFile, report);
     } else {
       let done = 0;
       for (const [i, clip] of job.clips.entries()) {

@@ -7,13 +7,13 @@ const unpacked = (p) => p.replace('app.asar', 'app.asar.unpacked');
 const FFMPEG = unpacked(require('ffmpeg-static'));
 const FFPROBE = unpacked(require('ffprobe-static').path);
 
-function run(bin, args, { onStderr, onStdout, onChild } = {}) {
+function run(bin, args, { onStderr, onChild } = {}) {
   return new Promise((resolve, reject) => {
     const child = spawn(bin, args, { windowsHide: true });
     if (onChild) onChild(child);
     let tail = '';
     const out = [];
-    child.stdout.on('data', (d) => (onStdout ? onStdout(d) : out.push(d)));
+    child.stdout.on('data', (d) => out.push(d));
     child.stderr.on('data', (d) => {
       const s = d.toString();
       tail = (tail + s).slice(-4000);
@@ -53,7 +53,6 @@ async function probe(file) {
     width: swap ? v.height : v.width, // as displayed, after rotation
     height: swap ? v.width : v.height,
     fps: d ? n / d : 30,
-    codec: v.codec_name,
     hdr: /arib-std-b67|smpte2084/.test(v.color_transfer || ''),
   };
 }
@@ -121,12 +120,12 @@ function grayChain(clip, fps, plateIdx, keepIdx) {
       `[pb]crop=${window.w}:${window.h}:'${window.x}':'${window.y}'[pc]`,
       // overlay rather than pad: pad cannot move per frame
       `[black][pc]overlay=x='${window.x}':y='${window.y}':format=yuv444,extractplanes=y[person]`,
-      `[${keepIdx}:v]format=gray[keep]`,
+      `${mask}[keep]`,
     );
     mask = '[person][keep]blend=all_mode=lighten';
   }
   lines.push(
-    `${mask},gblur=sigma=1.5,scale=${clip.srcW}:${clip.srcH}:flags=bilinear,split=3[ma][mb][mc]`,
+    `${mask},gblur=sigma=${matte.feather},scale=${clip.srcW}:${clip.srcH}:flags=bilinear,split=3[ma][mb][mc]`,
     '[ma][mb][mc]mergeplanes=0x001020:yuv444p[mask]',
     '[g0]hue=s=0[grey]',
     '[grey][c0][mask]maskedmerge[colour]',
@@ -216,4 +215,4 @@ async function concat({ parts, music, total, outFile, listFile }, onChild) {
   }
 }
 
-module.exports = { probe, makeProxy, makePlate, decodePcm, renderClip, concat, FFMPEG };
+module.exports = { probe, makeProxy, makePlate, decodePcm, renderClip, concat };

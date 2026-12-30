@@ -68,18 +68,15 @@ async function createDetector() {
         const r = k * 6;
         const score = rows[r + 4];
         if (rows[r + 5] !== PERSON || score < MIN_SCORE) continue;
-        detections.push({
-          boundingBox: { originX: rows[r] * sx, originY: rows[r + 1] * sy, width: (rows[r + 2] - rows[r]) * sx, height: (rows[r + 3] - rows[r + 1]) * sy },
-          categories: [{ score }],
-        });
+        detections.push({ left: rows[r] * sx, top: rows[r + 1] * sy, width: (rows[r + 2] - rows[r]) * sx, height: (rows[r + 3] - rows[r + 1]) * sy, score });
       }
-      detections.sort((p, q) => q.categories[0].score - p.categories[0].score);
-      return { detections: detections.slice(0, 10) };
+      detections.sort((p, q) => q.score - p.score);
+      return detections.slice(0, 10);
     },
   };
 }
 
-export function getDetector() {
+function getDetector() {
   if (!detectorPromise) {
     detectorPromise = createDetector();
     detectorPromise.catch(() => (detectorPromise = null));
@@ -113,30 +110,27 @@ function loadVideo(url) {
   });
 }
 
-const toBoxes = (result, ox, oy, sw, sh, W, H) =>
-  result.detections.map((d) => {
-    const b = d.boundingBox;
-    const w = (b.width * sw) / W;
-    const h = (b.height * sh) / H;
-    return {
-      x: (ox + b.originX * sw + (b.width * sw) / 2) / W,
-      y: (oy + b.originY * sh + (b.height * sh) / 2) / H,
-      w,
-      h,
-      score: d.categories[0].score,
-    };
-  });
+const toBoxes = (detections, ox, oy, sw, sh, W, H) =>
+  detections.map((d) => ({
+    x: (ox + d.left * sw + (d.width * sw) / 2) / W,
+    y: (oy + d.top * sh + (d.height * sh) / 2) / H,
+    w: (d.width * sw) / W,
+    h: (d.height * sh) / H,
+    score: d.score,
+  }));
+
+// Share of the smaller box that the two boxes have in common.
+function overlap(a, b) {
+  const ix = Math.max(0, Math.min(a.x + a.w / 2, b.x + b.w / 2) - Math.max(a.x - a.w / 2, b.x - b.w / 2));
+  const iy = Math.max(0, Math.min(a.y + a.h / 2, b.y + b.h / 2) - Math.max(a.y - a.h / 2, b.y - b.h / 2));
+  return (ix * iy) / Math.min(a.w * a.h, b.w * b.h);
+}
 
 // Drops boxes that mostly repeat a stronger one.
 function dedupe(boxes) {
   const kept = [];
   for (const b of [...boxes].sort((p, q) => q.score - p.score)) {
-    const dup = kept.some((k) => {
-      const ix = Math.max(0, Math.min(k.x + k.w / 2, b.x + b.w / 2) - Math.max(k.x - k.w / 2, b.x - b.w / 2));
-      const iy = Math.max(0, Math.min(k.y + k.h / 2, b.y + b.h / 2) - Math.max(k.y - k.h / 2, b.y - b.h / 2));
-      return (ix * iy) / Math.min(k.w * k.h, b.w * b.h) > 0.6;
-    });
-    if (!dup) kept.push(b);
+    if (!kept.some((k) => overlap(k, b) > 0.6)) kept.push(b);
   }
   return kept;
 }
@@ -307,11 +301,6 @@ export async function analyzeVideo(url, { onProgress = () => {}, signal, rate = 
   } catch (err) {
     if (!staticCamera) throw err;
   }
-  const overlaps = (a, b) => {
-    const ix = Math.max(0, Math.min(a.x + a.w / 2, b.x + b.w / 2) - Math.max(a.x - a.w / 2, b.x - b.w / 2));
-    const iy = Math.max(0, Math.min(a.y + a.h / 2, b.y + b.h / 2) - Math.max(a.y - a.h / 2, b.y - b.h / 2));
-    return (ix * iy) / Math.min(a.w * a.h, b.w * b.h) > 0.3;
-  };
 
   // Pass 2: detect and track.
   const tracker = new Tracker();
@@ -331,7 +320,7 @@ export async function analyzeVideo(url, { onProgress = () => {}, signal, rate = 
       const blobs = motionBlobs(grabSmall(sctx, frame, mh), bg, mh) || [];
       const following = tracker.active(t).length > 0;
       for (const b of blobs) {
-        if (boxes.some((o) => overlaps(o, b))) continue;
+        if (boxes.some((o) => overlap(o, b) > 0.3)) continue;
         boxes.push({ x: b.x, y: b.y, w: b.w, h: b.h, score: following ? 0.3 : 0.45, motion: true });
       }
     }

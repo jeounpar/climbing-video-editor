@@ -1,16 +1,16 @@
 // Virtual camera: turns the climber's track into a smooth, hand-held-looking crop path.
 // Everything is normalized to the source frame (0..1), so the same path drives preview and export.
 
-export const FPS = 30;
+const FPS = 30;
 
 export const FORMATS = {
-  reels: { label: '릴스', ratio: '9:16', w: 1080, h: 1920, safe: { top: 0.14, bottom: 0.35, left: 0.06, right: 0.06 } },
-  post45: { label: '게시물', ratio: '4:5', w: 1080, h: 1350, safe: null },
-  post34: { label: '게시물', ratio: '3:4', w: 1080, h: 1440, safe: null },
-  square: { label: '게시물', ratio: '1:1', w: 1080, h: 1080, safe: null },
+  reels: { ratio: '9:16', w: 1080, h: 1920, safe: { top: 0.14, bottom: 0.35, left: 0.06 } },
+  post45: { ratio: '4:5', w: 1080, h: 1350, safe: null },
+  post34: { ratio: '3:4', w: 1080, h: 1440, safe: null },
+  square: { ratio: '1:1', w: 1080, h: 1080, safe: null },
 };
 
-const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+export const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 const lerp = (a, b, k) => a + (b - a) * k;
 
 // Slow drift of a hand-held camera: low frequencies only, so it reads as "held" rather than bobbing.
@@ -218,11 +218,11 @@ export function buildCameraPath(samples, opts) {
   const maxH = Math.min(srcH, srcW / aspect);
   const out = { fps, n, cx: new Float32Array(n).fill(0.5), cy: new Float32Array(n).fill(0.5), z: new Float32Array(n).fill(maxH / srcH), wOverZ, style: 'static' };
 
-  if (opts.follow === false) return fixedFraming(out, samples, opts.range || { start: 0, end: duration });
+  const range = opts.range || { start: 0, end: duration };
+  if (opts.follow === false) return fixedFraming(out, samples, range);
 
   const path = dropGlitches(samples.map((s) => ({ t: s.t, x: s.x * srcW, y: s.y * srcH, w: s.w * srcW, h: s.h * srcH })));
   if (!path.length) return out;
-  const range = opts.range || { start: 0, end: duration };
   const kept = path.filter((p) => p.t >= range.start && p.t <= range.end);
   const sized = kept.length >= 4 ? kept : path;
   const style = opts.style && opts.style !== 'auto' ? opts.style : detectStyle(sized);
@@ -272,10 +272,10 @@ export function buildCameraPath(samples, opts) {
   const frameTimes = Array.from({ length: n }, (_, i) => i / fps);
   const fx = gaussian(resampleAt(times, gaussian(px, ROUND * RATE), frameTimes), 0.05 * fps);
   const fy = gaussian(resampleAt(times, gaussian(py, ROUND * RATE), frameTimes), 0.05 * fps);
+  out.z.fill(h / srcH);
   for (let i = 0; i < n; i++) {
     out.cx[i] = clamp(fx[i] + amp * w * sway(frameTimes[i], 1.3), w / 2, srcW - w / 2) / srcW;
     out.cy[i] = clamp(fy[i] + amp * h * sway(frameTimes[i], 4.1), h / 2, srcH - h / 2) / srcH;
-    out.z[i] = h / srcH;
   }
   return out;
 }

@@ -28,6 +28,7 @@ try {
     }
   }
   r.sheet = c.toDataURL('image/jpeg', 0.8);
+  r.plate = null;
   window.devResult(JSON.stringify(r));
 } catch (e) { window.devResult(JSON.stringify({ error: String(e && e.stack || e) })); }
 </script>

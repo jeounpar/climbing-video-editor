@@ -99,21 +99,25 @@ function regions(mask, width, height) {
   const labels = new Int32Array(width * height);
   const sizes = [0];
   const stack = [];
+  let label = 0;
+  const visit = (at) => {
+    if (!mask[at] || labels[at]) return;
+    labels[at] = label;
+    stack.push(at);
+  };
   for (let seed = 0; seed < labels.length; seed++) {
     if (!mask[seed] || labels[seed]) continue;
-    const label = sizes.length;
+    label = sizes.length;
     let size = 0;
-    labels[seed] = label;
-    stack.push(seed);
+    visit(seed);
     while (stack.length) {
       const at = stack.pop();
       size++;
       const x = at % width;
-      for (const next of [x > 0 ? at - 1 : -1, x < width - 1 ? at + 1 : -1, at - width, at + width]) {
-        if (next < 0 || next >= labels.length || !mask[next] || labels[next]) continue;
-        labels[next] = label;
-        stack.push(next);
-      }
+      if (x > 0) visit(at - 1);
+      if (x < width - 1) visit(at + 1);
+      if (at >= width) visit(at - width);
+      if (at < labels.length - width) visit(at + width);
     }
     sizes.push(size);
   }
@@ -200,7 +204,7 @@ function toYuv(data, at, into, to) {
 }
 
 // The export redoes this in FFmpeg from the same numbers.
-export const MATTE = { brighter: 28, darker: 0.45, chroma: 8, open: 1, close: 4 };
+export const MATTE = { brighter: 28, darker: 0.45, chroma: 8, open: 1, close: 4, feather: 1.5 };
 
 /**
  * Finds the climber as whatever differs from the plate inside a window around them. A shadow only
@@ -214,9 +218,14 @@ export function createMatte(plate) {
   for (let at = 0; at < size; at++) toYuv(plate.data, at * 4, base, at * 3);
   const mask = new Uint8Array(size);
   const now = new Float32Array(3);
+  let part = new Uint8Array(0);
+  let scratch = part;
   return (frame, window) => {
     mask.fill(0);
-    const part = new Uint8Array(window.w * window.h);
+    if (part.length !== window.w * window.h) {
+      part = new Uint8Array(window.w * window.h);
+      scratch = new Uint8Array(part.length);
+    }
     for (let y = 0; y < window.h; y++) {
       for (let x = 0; x < window.w; x++) {
         const at = (window.y + y) * width + window.x + x;
@@ -230,7 +239,6 @@ export function createMatte(plate) {
         part[y * window.w + x] = differs ? 255 : 0;
       }
     }
-    const scratch = new Uint8Array(part.length);
     repeatMorph(part, window.w, window.h, false, MATTE.open, scratch);
     repeatMorph(part, window.w, window.h, true, MATTE.open + MATTE.close, scratch);
     repeatMorph(part, window.w, window.h, false, MATTE.close, scratch);

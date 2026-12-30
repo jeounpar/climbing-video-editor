@@ -1,7 +1,7 @@
 // Links per-frame person detections into tracks and picks the climber.
 // Boxes are normalized to the frame: { x, y } is the centre, { w, h } the size, all 0..1.
 
-export function iou(a, b) {
+function iou(a, b) {
   const x1 = Math.max(a.x - a.w / 2, b.x - b.w / 2);
   const x2 = Math.min(a.x + a.w / 2, b.x + b.w / 2);
   const y1 = Math.max(a.y - a.h / 2, b.y - b.h / 2);
@@ -112,11 +112,6 @@ export function stitch(tracks, maxGap = 6, maxOverlap = 6) {
   }
 }
 
-const median = (arr) => {
-  const s = [...arr].sort((a, b) => a - b);
-  return s.length ? s[Math.floor(s.length / 2)] : 0;
-};
-
 const pct = (arr, p) => {
   const s = [...arr].sort((a, b) => a - b);
   return s[Math.min(s.length - 1, Math.max(0, Math.round(p * (s.length - 1))))];
@@ -125,7 +120,7 @@ const pct = (arr, p) => {
 // The climber moves up and down the wall, sits higher in the frame and stays in view; people
 // watching stand still near the bottom for just as long, so time in view only scales the rest.
 // Small flickers (shadows, a swinging hold) cover little ground and are rarely seen as a person.
-export function scoreTrack(tr, duration) {
+function scoreTrack(tr, duration) {
   const ys = tr.samples.map((s) => s.y);
   const xs = tr.samples.map((s) => s.x);
   const vertical = pct(ys, 0.95) - pct(ys, 0.05);
