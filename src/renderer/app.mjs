@@ -1,6 +1,7 @@
 import { analyzeVideo } from './analyze.mjs';
 import { pickTarget } from '../shared/tracker.mjs';
-import { FORMATS, buildCameraPath, detectClimb, toRenderPlan } from '../shared/camera.mjs';
+import { FORMATS, buildCameraPath, detectClimb, toRenderPlan, frameExpression } from '../shared/camera.mjs';
+import { MATTE, pickRouteHue, buildKeepMask, createMatte, climberWindowSize, climberWindowAt } from '../shared/colorkeep.mjs';
 import { detectBeats, snapToBeat, beatLength } from '../shared/beats.mjs';
 
 const api = window.api;
@@ -24,6 +25,7 @@ const state = {
   shake: 12,
   zoom: 50,
   follow: true,
+  gray: false,
   safe: true,
   labels: true,
   originalVolume: 100,
@@ -124,10 +126,12 @@ async function pump() {
       clip.tracks = result.tracks;
       clip.thumb = result.thumb;
       clip.staticCamera = result.staticCamera;
+      clip.plate = result.plate;
       clip.duration = Math.min(result.duration, clip.meta.duration || result.duration);
       const target = pickTarget(clip.tracks, clip.duration);
       clip.targetId = target ? target.id : null;
       autoCut(clip);
+      refreshKeep(clip);
       clip.status = 'ready';
     } catch (err) {
       if (err.name === 'AbortError') continue;
@@ -150,6 +154,19 @@ function autoCut(clip) {
   clip.trim = { start: climb.start, end: climb.end };
   clip.climbFound = climb.found;
 }
+
+// What the colour-keep filter needs for a clip; redone when another person is picked.
+function refreshKeep(clip) {
+  if (!clip.plate) return;
+  const samples = targetSamples(clip);
+  clip.routeHue = pickRouteHue(clip.plate, samples);
+  clip.keep = buildKeepMask(clip.plate, clip.routeHue);
+  clip.windowSize = climberWindowSize(samples, clip.plate.width, clip.plate.height);
+  clip.matte = clip.matte || createMatte(clip.plate);
+  shown.clipId = null;
+}
+
+const grayOn = (clip) => state.gray && !!clip.keep;
 
 function statusText(clip) {
   switch (clip.status) {
@@ -314,6 +331,8 @@ function updateStageInfo() {
   const parts = [`${clip.meta.width}×${clip.meta.height}`, fmtTime(clip.meta.duration)];
   if (clip.status === 'ready' && clip.targetId && state.follow) parts.push(cameraPath(clip).style === 'dynamic' ? '다이나믹 문제 · 넓게, 빠르게 따라감' : '스태틱 문제 · 가깝게, 차분하게 따라감');
   if (clip.status === 'ready' && !state.follow) parts.push('화면 고정');
+  if (clip.status === 'ready' && state.gray && !clip.plate) parts.push('카메라가 움직인 영상이라 흑백 필터를 쓸 수 없습니다');
+  if (clip.status === 'ready' && state.gray && clip.plate && !clip.routeHue) parts.push('홀드 색을 찾지 못해 등반자만 색을 남깁니다');
   if (clip.status === 'ready' && !clip.climbFound) parts.push('등반 구간을 자동으로 찾지 못해 전체를 사용합니다');
   if (clip.meta.hdr) parts.push('HDR 영상은 색이 다소 옅게 나올 수 있습니다');
   $('stageInfo').textContent = parts.join(' · ');
@@ -361,6 +380,60 @@ function drawSafeZone(safe) {
   ctx.fillText('계정 이름 · 설명 · 버튼에 가려지는 부분', w / 2, h - bottom / 2);
 }
 
+// Colour-keep preview: the mask for the frame on screen, redone only when the frame changes.
+const smallCanvas = document.createElement('canvas');
+const smallContext = smallCanvas.getContext('2d', { willReadFrequently: true });
+const maskCanvas = document.createElement('canvas');
+const maskContext = maskCanvas.getContext('2d');
+const layerCanvas = document.createElement('canvas');
+const layerContext = layerCanvas.getContext('2d');
+const shown = { clipId: null, time: -1, image: null };
+
+function updateMask(clip) {
+  const { width, height } = clip.plate;
+  if (shown.clipId === clip.id && shown.time === video.currentTime) return;
+  if (maskCanvas.width !== width || maskCanvas.height !== height || !shown.image) {
+    smallCanvas.width = maskCanvas.width = width;
+    smallCanvas.height = maskCanvas.height = height;
+    shown.image = maskContext.createImageData(width, height);
+  }
+  const samples = targetSamples(clip);
+  let person = null;
+  if (samples.length && clip.windowSize.w) {
+    smallContext.drawImage(video, 0, 0, width, height);
+    const corner = climberWindowAt(samples, video.currentTime, clip.windowSize, width, height);
+    person = clip.matte(smallContext.getImageData(0, 0, width, height).data, { ...corner, ...clip.windowSize });
+  }
+  const alpha = shown.image.data;
+  for (let at = 0; at < clip.keep.length; at++) alpha[at * 4 + 3] = clip.keep[at] || (person && person[at]) ? 255 : 0;
+  maskContext.putImageData(shown.image, 0, 0);
+  shown.clipId = clip.id;
+  shown.time = video.currentTime;
+}
+
+function drawPicture(clip, sx, sy, sw, sh) {
+  const { width, height } = canvas;
+  if (!grayOn(clip)) {
+    ctx.drawImage(video, sx, sy, sw, sh, 0, 0, width, height);
+    return;
+  }
+  updateMask(clip);
+  ctx.filter = 'grayscale(1)';
+  ctx.drawImage(video, sx, sy, sw, sh, 0, 0, width, height);
+  ctx.filter = 'none';
+  if (layerCanvas.width !== width || layerCanvas.height !== height) {
+    layerCanvas.width = width;
+    layerCanvas.height = height;
+  }
+  layerContext.globalCompositeOperation = 'copy';
+  layerContext.drawImage(video, sx, sy, sw, sh, 0, 0, width, height);
+  layerContext.globalCompositeOperation = 'destination-in';
+  layerContext.filter = `blur(${((1.5 * width) / sw).toFixed(1)}px)`;
+  layerContext.drawImage(maskCanvas, sx, sy, sw, sh, 0, 0, width, height);
+  layerContext.filter = 'none';
+  ctx.drawImage(layerCanvas, 0, 0);
+}
+
 function draw() {
   requestAnimationFrame(draw);
   const clip = activeClip();
@@ -385,7 +458,7 @@ function draw() {
     const sw = sh * (f.w / f.h) * ((clip.meta.width / clip.meta.height) / (vw / vh));
     const sx = clamp(path.cx[i] * vw - sw / 2, 0, vw - sw);
     const sy = clamp(path.cy[i] * vh - sh / 2, 0, vh - sh);
-    ctx.drawImage(video, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
+    drawPicture(clip, sx, sy, sw, sh);
     if (f.safe && state.safe) drawSafeZone(f.safe);
   } else {
     fitCanvas(vw / vh);
@@ -571,6 +644,34 @@ function labelPng(text, f) {
   return c.toDataURL('image/png');
 }
 
+function keepPng(clip) {
+  const { width, height } = clip.plate;
+  const picture = document.createElement('canvas');
+  picture.width = width;
+  picture.height = height;
+  const context = picture.getContext('2d');
+  const image = context.createImageData(width, height);
+  for (let at = 0; at < clip.keep.length; at++) {
+    image.data.fill(clip.keep[at], at * 4, at * 4 + 3);
+    image.data[at * 4 + 3] = 255;
+  }
+  context.putImageData(image, 0, 0);
+  return picture.toDataURL('image/png');
+}
+
+// What the export needs to redo the preview's colour-keep: the hold mask and where to look for the climber.
+function grayJob(clip, fps, frames) {
+  const { width, height } = clip.plate;
+  const samples = targetSamples(clip);
+  const size = clip.windowSize;
+  const job = { width, height, keepPng: keepPng(clip), sourceDuration: clip.duration, window: null, matte: MATTE };
+  if (!samples.length || !size.w) return job;
+  const first = Math.round(clip.trim.start * fps);
+  const corners = Array.from({ length: frames }, (_, frame) => climberWindowAt(samples, (first + frame) / fps, size, width, height));
+  job.window = { w: size.w, h: size.h, x: frameExpression(corners.map((corner) => corner.x)), y: frameExpression(corners.map((corner) => corner.y)) };
+  return job;
+}
+
 function buildClipJob(clip, label, fps) {
   const f = FORMATS[state.format];
   const duration = clipLength(clip);
@@ -590,6 +691,9 @@ function buildClipJob(clip, label, fps) {
     cropY: plan.cropY,
     outW: f.w,
     outH: f.h,
+    srcW: clip.meta.width,
+    srcH: clip.meta.height,
+    gray: grayOn(clip) ? grayJob(clip, fps, plan.frames) : null,
     originalVolume: state.originalVolume / 100,
     labelPng: label ? labelPng(label, f) : null,
   };
@@ -688,6 +792,10 @@ function wire() {
     for (const control of [...$('presets').children, $('smooth'), $('shake'), $('zoom')]) control.disabled = !state.follow;
     updateStageInfo();
   };
+  $('gray').onchange = (e) => {
+    state.gray = e.target.checked;
+    updateStageInfo();
+  };
 
   $('presets').onclick = (e) => {
     const p = PRESETS[e.target.dataset.preset];
@@ -769,6 +877,7 @@ function wire() {
     if (best && best.id !== clip.targetId) {
       clip.targetId = best.id;
       autoCut(clip);
+      refreshKeep(clip);
       updateClipRow(clip);
       updateStageInfo();
     }

@@ -152,12 +152,17 @@ function grabSmall(ctx, source, mh) {
   return ctx.getImageData(0, 0, MW, mh).data;
 }
 
-function medianBackground(frames, mh) {
+const medianBackground = (frames, mh) => medianPicture(frames, MW * mh);
+
+function medianPicture(frames, pixels) {
   const n = frames.length;
-  const bg = new Uint8ClampedArray(MW * mh * 4);
+  const bg = new Uint8ClampedArray(pixels * 4);
   const buf = new Uint8Array(n);
-  for (let i = 0; i < MW * mh * 4; i++) {
-    if ((i & 3) === 3) continue;
+  for (let i = 0; i < pixels * 4; i++) {
+    if ((i & 3) === 3) {
+      bg[i] = 255;
+      continue;
+    }
     for (let k = 0; k < n; k++) buf[k] = frames[k][i];
     buf.sort();
     bg[i] = buf[n >> 1];
@@ -231,7 +236,8 @@ function motionBlobs(data, bg, mh) {
 }
 
 /**
- * @returns {Promise<{duration:number, width:number, height:number, staticCamera:boolean, tracks:Array}>}
+ * @returns {Promise<{duration:number, width:number, height:number, staticCamera:boolean, tracks:Array, plate:object|null}>}
+ *          plate is the scene without the climber ({ data, width, height }), for a still camera only
  */
 export async function analyzeVideo(url, { onProgress = () => {}, signal, rate = 8, forceDetector = false } = {}) {
   const video = await loadVideo(url);
@@ -250,6 +256,10 @@ export async function analyzeVideo(url, { onProgress = () => {}, signal, rate = 
   small.width = MW;
   small.height = mh;
   const sctx = small.getContext('2d', { willReadFrequently: true });
+  const whole = document.createElement('canvas');
+  whole.width = W;
+  whole.height = H;
+  const wctx = whole.getContext('2d', { willReadFrequently: true });
   const abort = () => {
     if (signal && signal.aborted) throw new DOMException('aborted', 'AbortError');
   };
@@ -257,10 +267,13 @@ export async function analyzeVideo(url, { onProgress = () => {}, signal, rate = 
   // Pass 1: background picture from frames spread over the clip.
   const bgCount = Math.min(31, Math.max(9, Math.floor(duration)));
   const bgFrames = [];
+  const wholeFrames = [];
   for (let i = 0; i < bgCount; i++) {
     abort();
     await seek(video, ((i + 0.5) / bgCount) * (duration - 0.1));
     bgFrames.push(grabSmall(sctx, video, mh));
+    wctx.drawImage(video, 0, 0, W, H);
+    wholeFrames.push(wctx.getImageData(0, 0, W, H).data);
     onProgress((0.12 * (i + 1)) / bgCount);
   }
   const bg = medianBackground(bgFrames, mh);
@@ -273,6 +286,9 @@ export async function analyzeVideo(url, { onProgress = () => {}, signal, rate = 
   const thumb = tc.toDataURL('image/jpeg', 0.7);
   // If the background picture explains most sampled frames, the phone was standing still.
   const staticCamera = bgFrames.filter((f) => motionBlobs(f, bg, mh) === null).length < bgCount * 0.3;
+
+  const plate = staticCamera ? { data: medianPicture(wholeFrames, W * H), width: W, height: H } : null;
+  wholeFrames.length = 0;
 
   // Looks for a person inside a square region; returns boxes in full-frame coordinates.
   const detectIn = async (cx, cy, side) => {
@@ -337,7 +353,7 @@ export async function analyzeVideo(url, { onProgress = () => {}, signal, rate = 
   }
   video.removeAttribute('src');
   video.load();
-  return { duration, width: W, height: H, thumb, staticCamera, backend: detector ? detector.backend : 'motion', tracks: tracker.result() };
+  return { duration, width: W, height: H, thumb, staticCamera, backend: detector ? detector.backend : 'motion', tracks: tracker.result(), plate };
 }
 
 export const _debug = { MW, grabSmall, medianBackground, motionBlobs };

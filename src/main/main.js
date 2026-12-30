@@ -206,6 +206,22 @@ async function uniquePath(dir, base) {
   }
 }
 
+// Files the colour-keep filter needs: the mask of holds to keep, and the scene without the climber.
+async function prepareGray(jobId, clip, tag) {
+  const { width, height, window, matte, keepPng, sourceDuration } = clip.gray;
+  const keepFile = await writeTemp(`keep-${tag}.png`, Buffer.from(keepPng.split(',')[1], 'base64'));
+  if (!window) return { width, height, window, keepFile };
+  const stat = await fsp.stat(clip.src);
+  const plateFile = path.join(workDir(), `plate-${hashOf(clip.src, stat)}-${width}x${height}.nut`);
+  const cached = await fsp.stat(plateFile).then((found) => found.size > 1000, () => false);
+  if (!cached) {
+    const partFile = plateFile + '.part.nut';
+    await ff.makePlate(clip.src, partFile, sourceDuration, width, height, (child) => jobs.set(jobId, child));
+    await fsp.rename(partFile, plateFile);
+  }
+  return { width, height, window, matte, keepFile, plateFile };
+}
+
 async function renderClip(jobId, clip, outFile, onProgress) {
   const tag = crypto.randomBytes(4).toString('hex');
   const graphFile = await writeTemp(`graph-${tag}.txt`, '');
@@ -213,9 +229,12 @@ async function renderClip(jobId, clip, outFile, onProgress) {
   if (clip.labelPng) {
     labelFile = await writeTemp(`label-${tag}.png`, Buffer.from(clip.labelPng.split(',')[1], 'base64'));
   }
+  let gray = null;
   try {
-    await ff.renderClip({ ...clip, graphFile, labelFile, outFile }, onProgress, (child) => jobs.set(jobId, child));
+    if (clip.gray) gray = await prepareGray(jobId, clip, tag);
+    await ff.renderClip({ ...clip, gray, graphFile, labelFile, outFile }, onProgress, (child) => jobs.set(jobId, child));
   } finally {
+    if (gray) fsp.unlink(gray.keepFile).catch(() => {});
     fsp.unlink(graphFile).catch(() => {});
     if (labelFile) fsp.unlink(labelFile).catch(() => {});
   }

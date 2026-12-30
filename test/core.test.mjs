@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { buildCameraPath, detectClimb, detectStyle, toRenderPlan, FORMATS } from '../src/shared/camera.mjs';
 import { detectBeats, beatLength, snapToBeat } from '../src/shared/beats.mjs';
 import { Tracker, pickTarget, stitch } from '../src/shared/tracker.mjs';
+import { pickRouteHue, buildKeepMask, createMatte, climberWindowSize, climberWindowAt } from '../src/shared/colorkeep.mjs';
 
 // A climber who stands for 3 s, climbs for 10 s with jittery detections, then drops.
 function climberSamples() {
@@ -191,4 +192,67 @@ test('with following off the camera stays put and still frames the climb', () =>
   assert.ok(path.cx[0] - halfW >= -1e-6 && path.cx[0] + halfW <= 1 + 1e-6);
   const xs = samples.map((s) => s.x);
   assert.ok(Math.abs(path.cx[0] - (Math.min(...xs) + Math.max(...xs)) / 2) < 0.01);
+});
+
+// A grey wall with two green holds beside the climber's line and a red hold far from it.
+function wallPlate() {
+  const width = 120;
+  const height = 160;
+  const data = new Uint8Array(width * height * 4).fill(150);
+  const paint = (left, top, size, colour) => {
+    for (let y = top; y < top + size; y++) for (let x = left; x < left + size; x++) data.set(colour, (y * width + x) * 4);
+  };
+  paint(50, 30, 14, [30, 170, 60, 255]);
+  paint(56, 90, 14, [30, 170, 60, 255]);
+  paint(4, 130, 14, [200, 30, 30, 255]);
+  // chalk in the middle of the upper green hold
+  paint(54, 34, 5, [150, 165, 150, 255]);
+  return { data, width, height };
+}
+const wallClimber = () => Array.from({ length: 40 }, (_, index) => ({ t: index / 4, x: 0.5, y: 0.75 - index * 0.012, w: 0.2, h: 0.3 }));
+const at = (plate, x, y) => y * plate.width + x;
+
+test('the colour kept is the one around the climber, with the chalked middle of a hold filled in', () => {
+  const plate = wallPlate();
+  const range = pickRouteHue(plate, wallClimber());
+  assert.ok(range && range.low <= 130 && range.high > 130, JSON.stringify(range));
+  const keep = buildKeepMask(plate, range);
+  assert.equal(keep[at(plate, 57, 37)], 255);
+  assert.equal(keep[at(plate, 56, 36)], 255, 'chalk inside the hold');
+  assert.equal(keep[at(plate, 60, 95)], 255);
+  assert.equal(keep[at(plate, 10, 136)], 0, 'red hold of another problem');
+  assert.equal(keep[at(plate, 100, 80)], 0, 'bare wall');
+});
+
+test('a wall with no colour near the climber keeps no holds', () => {
+  const plate = wallPlate();
+  const range = pickRouteHue(plate, wallClimber().map((s) => ({ ...s, x: 0.85 })));
+  assert.equal(range, null);
+  assert.ok(buildKeepMask(plate, range).every((value) => value === 0));
+});
+
+test('the climber is found against the plate and a shadow is not', () => {
+  const plate = wallPlate();
+  const frame = Uint8Array.from(plate.data);
+  const paint = (left, top, size, colour) => {
+    for (let y = top; y < top + size; y++) for (let x = left; x < left + size; x++) frame.set(colour, (y * plate.width + x) * 4);
+  };
+  paint(70, 60, 16, [210, 160, 130, 255]); // skin
+  paint(20, 60, 16, [105, 105, 105, 255]); // shadow: darker wall, same colour
+  const mask = createMatte(plate)(frame, { x: 10, y: 40, w: 100, h: 60 });
+  assert.equal(mask[at(plate, 78, 68)], 255);
+  assert.equal(mask[at(plate, 28, 68)], 0);
+  assert.equal(mask[at(plate, 78, 20)], 0, 'outside the window');
+});
+
+test('the window around the climber follows the track and stays inside the picture', () => {
+  const samples = wallClimber();
+  const size = climberWindowSize(samples, 540, 960);
+  assert.ok(size.w >= 0.2 * 540 && size.h >= 0.3 * 960 && size.w <= 540 && size.h <= 960);
+  for (const time of [-1, 0, 3.3, 9.75, 20]) {
+    const corner = climberWindowAt(samples, time, size, 540, 960);
+    assert.ok(corner.x >= 0 && corner.y >= 0 && corner.x + size.w <= 540 && corner.y + size.h <= 960);
+  }
+  const middle = climberWindowAt(samples, 5, size, 540, 960);
+  assert.ok(Math.abs(middle.y + size.h / 2 - (0.75 - 20 * 0.012) * 960) < 2);
 });
