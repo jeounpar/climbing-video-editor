@@ -30,6 +30,8 @@ module.exports = async ({ win, app, allow }) => {
       await sleep(500);
       console.log('pick', await js(click));
       await sleep(500); await shot('2b-picked');
+      await js(`document.querySelector('[data-view=result]').click()`); await sleep(500); await shot('2c-picked-result');
+      await js(`document.querySelector('[data-view=source]').click()`); await sleep(300);
       console.log('unpick', await js(`(() => { const c = window.__climbcut.state.clips[0]; const h = c.pickedHold; if (!h) return 'nothing picked'; const cv = document.querySelector('canvas'); const r = cv.getBoundingClientRect(); const px = Math.floor((h.left + h.right) / 2), py = Math.floor((h.top + h.bottom) / 2); cv.dispatchEvent(new MouseEvent('click', { clientX: r.left + (px + 0.5) / c.plate.width * r.width, clientY: r.top + (py + 0.5) / c.plate.height * r.height, bubbles: true })); return JSON.stringify({ route: c.route, picked: !!c.pickedHold }); })()`));
       await js(`document.querySelector('[data-view=result]').click()`);
     }

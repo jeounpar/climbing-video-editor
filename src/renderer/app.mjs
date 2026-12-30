@@ -448,6 +448,52 @@ function drawPicture(clip, sx, sy, sw, sh) {
   ctx.drawImage(layerCanvas, 0, 0);
 }
 
+// A white line with a dark edge around the hold the user picked, at the plate's size.
+function pickOutline(clip) {
+  const hold = clip.pickedHold;
+  if (clip.outline && clip.outline.hold === hold) return clip.outline.canvas;
+  const { width, height } = clip.plate;
+  const id = clip.holds.indexOf(hold) + 1;
+  const REACH = 6;
+  const left = Math.max(0, hold.left - REACH);
+  const top = Math.max(0, hold.top - REACH);
+  const w = Math.min(width - 1, hold.right + REACH) - left + 1;
+  const h = Math.min(height - 1, hold.bottom + REACH) - top + 1;
+  // distance from each pixel to the hold, in steps, up to REACH
+  const far = new Uint8Array(w * h).fill(255);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (clip.owner[(y + top) * width + x + left] === id) far[y * w + x] = 0;
+  for (let step = 1; step <= REACH; step++) {
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      if (far[y * w + x] !== 255) continue;
+      const near = (dx, dy) => { const nx = x + dx, ny = y + dy; return nx >= 0 && ny >= 0 && nx < w && ny < h && far[ny * w + nx] === step - 1; };
+      if (near(-1, 0) || near(1, 0) || near(0, -1) || near(0, 1)) far[y * w + x] = step;
+    }
+  }
+  const part = document.createElement('canvas');
+  part.width = w;
+  part.height = h;
+  const image = new ImageData(w, h);
+  for (let i = 0; i < w * h; i++) {
+    const d = far[i];
+    if (d < 1 || d > REACH) continue;
+    const white = d >= 2 && d <= 4;
+    image.data[i * 4] = image.data[i * 4 + 1] = image.data[i * 4 + 2] = white ? 255 : 0;
+    image.data[i * 4 + 3] = white ? 255 : d === 6 ? 90 : 190;
+  }
+  part.getContext('2d').putImageData(image, 0, 0);
+  clip.outline = { hold, canvas: part, left, top };
+  return part;
+}
+
+function drawPickOutline(clip, crop) {
+  if (!grayOn(clip) || !clip.pickedHold || !clip.owner) return;
+  const part = pickOutline(clip);
+  const { width, height } = clip.plate;
+  const kx = canvas.width / (crop.w * width);
+  const ky = canvas.height / (crop.h * height);
+  ctx.drawImage(part, (clip.outline.left - crop.x * width) * kx, (clip.outline.top - crop.y * height) * ky, part.width * kx, part.height * ky);
+}
+
 // The part of the source picture now on the canvas, as shares of the source.
 let lastCrop = { x: 0, y: 0, w: 1, h: 1 };
 
@@ -477,12 +523,14 @@ function draw() {
     const sy = clamp(path.cy[i] * vh - sh / 2, 0, vh - sh);
     drawPicture(clip, sx, sy, sw, sh);
     lastCrop = { x: sx / vw, y: sy / vh, w: sw / vw, h: sh / vh };
+    drawPickOutline(clip, lastCrop);
     if (f.safe && state.safe) drawSafeZone(f.safe);
   } else {
     fitCanvas(vw / vh);
     if (ready) drawPicture(clip, 0, 0, vw, vh);
     else ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
     lastCrop = { x: 0, y: 0, w: 1, h: 1 };
+    if (ready) drawPickOutline(clip, lastCrop);
     if (ready) drawSourceOverlay(clip);
   }
   updateTransport(clip);
