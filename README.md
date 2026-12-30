@@ -45,6 +45,7 @@ The app's interface is in Korean.
 - **Whole body in the shot**: the zoom is set once per clip, wide enough for the widest pose and for a swing, so the picture never pumps in and out and the climber is not cut off during fast moves.
 - **Static or dynamic**: the app looks at how fast the climber moves and frames dynamic problems (dynos, swings) wider with a quicker camera. The preview shows which one it chose.
 - **Camera feel**: choose calm, natural, or lively, or set follow smoothness, hand-held sway, and zoom yourself.
+- **Black-and-white filter**: keeps the climber and the holds of the route they are climbing in color and turns everything else gray. The app finds every hold and volume on the wall, works out which color the climber is using, and keeps exactly those holds, chalk marks included. Needs a video from a camera that stands still.
 - **Formats**: Reels 9:16 (1080×1920), posts 4:5 (1080×1350), 3:4 (1080×1440), and 1:1 (1080×1080). Saved as H.264 MP4.
 - **Frame rate**: auto (60 fps when the source is 60 fps, otherwise 30), 30, or 60.
 - **Reels safe zone**: shows the parts of a reel that Instagram covers with the account name, caption, and buttons.
@@ -62,7 +63,7 @@ npm install
 npm start
 ```
 
-`npm install` also downloads FFmpeg. The person-detection model (about 10 MB) is part of this repository.
+`npm install` also downloads FFmpeg. The person-detection model (about 10 MB) and the hold model (about 40 MB) are part of this repository.
 
 ## Build installers
 
@@ -79,7 +80,8 @@ The Mac installer can only be built on a Mac. Pushing a tag such as `v0.2.0` mak
 2. A YOLO26n person-detection model, trained further on climbing clips, finds people in each sampled frame. It runs through ONNX Runtime Web on the graphics card (WebGPU) and falls back to the CPU when that is not available. For a still camera, the app also compares each frame with a background picture of the scene, so a climber the model misses (tiny, twisted, or half hidden) is still followed by their movement. Shadows are told apart by color and ignored.
 3. The person who moves up and down the wall the most and sits highest in the frame is taken to be the climber; time in view only scales that, so a bystander who stands there for the whole clip does not win.
 4. A virtual camera follows the climber: wrong boxes (a hold or another person merged in) are dropped, the camera holds still while the climber stays near the middle, starts and stops are rounded with no overshoot, and wherever the body would leave the picture the camera is pushed just enough, spread over about a second. A slow sway like a hand-held camera goes on top.
-5. FFmpeg crops and scales the original video along that path to produce the final video. The crop position for every frame is written into the filter graph itself, because some FFmpeg builds ignore crop commands sent while the video runs.
+5. For the black-and-white filter, a YOLO26s segmentation model trained on climbing-wall photos outlines every hold and volume on a picture of the wall with the climber removed (the per-pixel median of frames across the clip). Each hold gets one color; hues that bunch together are one route color, so pink and red stay apart. The route is the color whose holds keep turning up at the top and bottom of the climber's box, where hands and feet are, and are nearly all used. Inside a hold the model's outline decides what stays in color, so chalked and shaded parts stay; at the rim the hold's own color decides, so the edge sits on the real edge. The climber is whatever differs from the wall picture around their track. Without the model file the filter falls back to going by color alone.
+6. FFmpeg crops and scales the original video along that path to produce the final video. The crop position for every frame is written into the filter graph itself, because some FFmpeg builds ignore crop commands sent while the video runs.
 
 ## Known limitations
 
@@ -87,6 +89,7 @@ The Mac installer can only be built on a Mac. Pushing a tag such as `v0.2.0` mak
 - Without a graphics card that supports WebGPU, finding the climber runs on the CPU and is much slower.
 - Zoom stays within the quality of the source. Low-resolution videos get soft when zoomed in.
 - Beat sync assumes music with a steady tempo.
+- The black-and-white filter needs a still camera. A route of white, black, or gray holds has no color to keep, so only the climber stays in color. When two routes share a color and stand side by side, both are kept.
 - HDR videos can come out with slightly washed-out colors.
 - On a Mac, reading a video's details uses an Intel-only helper (ffprobe), so Rosetta 2 must be installed.
 
@@ -95,6 +98,17 @@ The Mac installer can only be built on a Mac. Pushing a tag such as `v0.2.0` mak
 ```
 npm test                                                  # unit tests: camera path, trimming, beats, tracking
 npx electron scripts/dev/analyze.js <video> <result.json>  # dump tracking results and a check sheet
+DEV_PAGE=devgray npx electron scripts/dev/analyze.js <video> <result.json>  # black-and-white filter check sheet
+```
+
+### Training the hold model
+
+The scripts in `scripts/train/` reproduce `models/holds.onnx`. They need Python 3.11, PyTorch, and `pip install ultralytics onnx onnxslim huggingface_hub`; the dataset (4 GB) and the runs go into `training/`, which is not part of the repository.
+
+```
+python scripts/train/prepare_climbinst.py   # download ClimbInst and convert it to the YOLO layout
+python scripts/train/train_holds.py         # train YOLO26s-seg at 960 px (resumes after a crash)
+python scripts/train/export_holds.py        # best checkpoint -> models/holds.onnx
 ```
 
 ## License
@@ -102,5 +116,7 @@ npx electron scripts/dev/analyze.js <video> <result.json>  # dump tracking resul
 Climb Cut is free software under the [GNU Affero General Public License v3.0](LICENSE) (AGPL-3.0). You may use, study, share, and modify it; if you distribute it or a modified version, you must make the source available under the same license.
 
 It is AGPL because it ships a YOLO26n model by [Ultralytics](https://github.com/ultralytics/ultralytics) (AGPL-3.0), trained further on climbing clips. ONNX Runtime is MIT. FFmpeg is covered by the license of each bundled build.
+
+The hold model (`models/holds.onnx`) is a YOLO26s segmentation model by Ultralytics (AGPL-3.0) trained on [ClimbInst](https://huggingface.co/datasets/ClimbVision/ClimbInst) by ClimbVision, a dataset released under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) that builds on *Indoor Climbing Gym Hold and Route Segmentation* by T. Sláma (CC BY-NC-SA 4.0) and *Climbing Holds and Volumes* on Roboflow (CC BY 4.0). Because of that dataset, the hold model file carries the dataset's non-commercial condition on top of the AGPL: if you want to use Climb Cut commercially, delete `models/holds.onnx` (the filter then goes by color alone) or train your own with `scripts/train/`.
 
 Version 0.2.0 and earlier were released under the MIT license.

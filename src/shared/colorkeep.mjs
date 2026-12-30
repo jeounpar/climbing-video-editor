@@ -2,6 +2,8 @@
 // Works on a still-camera clip, from a "plate": the scene with the climber removed.
 // Pictures are RGBA bytes, row by row; masks are one byte per pixel, 0 or 255.
 
+import { colourHolds, pickRoute, routeMask } from './holds.mjs';
+
 const BINS = 36; // hue bins of 10 degrees
 const VIVID = 110; // saturation a pixel needs to count when looking for the route colour
 const STRONG = 70; // saturation of a sure hold pixel
@@ -270,4 +272,23 @@ export function climberWindowAt(samples, time, size, width, height) {
     x: Math.min(width - size.w, Math.max(0, Math.round(centreX - size.w / 2))),
     y: Math.min(height - size.h, Math.max(0, Math.round(centreY - size.h / 2))),
   };
+}
+
+/**
+ * Everything the filter needs for one clip and one climber.
+ * @param holds  holds found on the plate by the model (renderer/holdmodel.mjs), or null to go by colour alone
+ * @returns { routeHue, route, mask, windowSize, byModel }
+ *          routeHue is null when the route has no colour to keep
+ */
+export function prepareKeep(plate, samples, holds = null) {
+  const windowSize = climberWindowSize(samples, plate.width, plate.height);
+  if (!holds) {
+    const routeHue = pickRouteHue(plate, samples);
+    return { routeHue, mask: buildKeepMask(plate, routeHue), windowSize, byModel: false };
+  }
+  const owner = colourHolds(plate, holds);
+  const route = pickRoute(holds, samples);
+  const coloured = route && route.kind === 'colour';
+  const routeHue = coloured ? { low: route.low, high: route.high } : null;
+  return { routeHue, route, mask: routeMask(plate, holds, owner, route), windowSize, byModel: true };
 }

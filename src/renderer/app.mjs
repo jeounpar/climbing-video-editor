@@ -1,7 +1,8 @@
 import { analyzeVideo } from './analyze.mjs';
 import { pickTarget } from '../shared/tracker.mjs';
 import { FORMATS, clamp, buildCameraPath, detectClimb, toRenderPlan, frameExpression } from '../shared/camera.mjs';
-import { MATTE, pickRouteHue, buildKeepMask, createMatte, climberWindowSize, climberWindowAt } from '../shared/colorkeep.mjs';
+import { MATTE, prepareKeep, createMatte, climberWindowAt } from '../shared/colorkeep.mjs';
+import { findHolds } from './holdmodel.mjs';
 import { detectBeats, snapToBeat, beatLength } from '../shared/beats.mjs';
 
 const api = window.api;
@@ -129,6 +130,8 @@ async function pump() {
       const target = pickTarget(clip.tracks, clip.duration);
       clip.targetId = target ? target.id : null;
       autoCut(clip);
+      // holds and volumes on the wall, for the colour-keep filter; without the model it goes by colour alone
+      clip.holds = clip.plate ? await findHolds(clip.plate).catch(() => null) : null;
       refreshKeep(clip);
       clip.status = 'ready';
     } catch (err) {
@@ -156,10 +159,11 @@ function autoCut(clip) {
 // What the colour-keep filter needs for a clip; redone when another person is picked.
 function refreshKeep(clip) {
   if (!clip.plate) return;
-  const samples = targetSamples(clip);
-  clip.routeHue = pickRouteHue(clip.plate, samples);
-  clip.keep = buildKeepMask(clip.plate, clip.routeHue);
-  clip.windowSize = climberWindowSize(samples, clip.plate.width, clip.plate.height);
+  const kept = prepareKeep(clip.plate, targetSamples(clip), clip.holds);
+  clip.routeHue = kept.routeHue;
+  clip.route = kept.route || null;
+  clip.keep = kept.mask;
+  clip.windowSize = kept.windowSize;
   shown.clipId = null;
 }
 
@@ -330,7 +334,10 @@ function updateStageInfo() {
   if (ready && clip.targetId && state.follow) parts.push(cameraPath(clip).style === 'dynamic' ? '다이나믹 문제 · 넓게, 빠르게 따라감' : '스태틱 문제 · 가깝게, 차분하게 따라감');
   if (ready && !state.follow) parts.push('화면 고정');
   if (ready && state.gray && !clip.plate) parts.push('카메라가 움직인 영상이라 흑백 필터를 쓸 수 없습니다');
-  if (ready && state.gray && clip.plate && !clip.routeHue) parts.push('홀드 색을 찾지 못해 등반자만 색을 남깁니다');
+  if (ready && state.gray && clip.plate && !clip.routeHue) {
+    const plain = clip.route && { white: '흰색', black: '검은색' }[clip.route.kind];
+    parts.push(plain ? `${plain} 홀드 루트라 등반자만 색을 남깁니다` : '홀드 색을 찾지 못해 등반자만 색을 남깁니다');
+  }
   if (ready && !clip.climbFound) parts.push('등반 구간을 자동으로 찾지 못해 전체를 사용합니다');
   if (clip.meta.hdr) parts.push('HDR 영상은 색이 다소 옅게 나올 수 있습니다');
   $('stageInfo').textContent = parts.join(' · ');

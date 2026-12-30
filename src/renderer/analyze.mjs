@@ -10,10 +10,10 @@ const MIN_SCORE = 0.25;
 
 let detectorPromise = null;
 
-async function createSession(backend) {
+export async function createSession(backend, model = MODEL) {
   const ort = await import(`${ORT_DIR}${backend === 'webgpu' ? 'ort.all.bundle.min.mjs' : 'ort.wasm.bundle.min.mjs'}`);
   ort.env.wasm.wasmPaths = ORT_DIR;
-  const session = await ort.InferenceSession.create(MODEL, { executionProviders: [backend] });
+  const session = await ort.InferenceSession.create(model, { executionProviders: [backend] });
   return { ort, session };
 }
 

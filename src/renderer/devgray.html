@@ -1,0 +1,81 @@
+<!doctype html><meta charset="utf-8"><title>dev colour-keep</title>
+<script type="module">
+// Dev check of the colour-keep filter: DEV_PAGE=devgray electron scripts/dev/analyze.js <video> <out.json>
+// Writes a sheet (plate, kept holds, filtered frames) plus the plate and the keep mask as PNG files.
+import { analyzeVideo } from './analyze.mjs';
+import { pickTarget } from '../shared/tracker.mjs';
+import { prepareKeep, createMatte, climberWindowAt } from '../shared/colorkeep.mjs';
+import { findHolds } from './holdmodel.mjs';
+import { onRoute } from '../shared/holds.mjs';
+const url = new URLSearchParams(location.search).get('v');
+try {
+  const r = await analyzeVideo(url);
+  if (!r.plate) throw new Error('moving camera: no plate');
+  const { plate } = r;
+  const { width, height } = plate;
+  const target = pickTarget(r.tracks, r.duration);
+  const samples = target ? target.samples : [];
+  const holds = new URLSearchParams(location.search).has('force') ? null : await findHolds(plate); // FORCE_DETECTOR=1 here means: colour only
+  const keep = prepareKeep(plate, samples, holds);
+  keep.matte = createMatte(plate);
+
+  const canvasOf = (data) => {
+    const c = document.createElement('canvas'); c.width = width; c.height = height;
+    c.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(data), width, height), 0, 0);
+    return c;
+  };
+  const maskPicture = (mask) => {
+    const data = new Uint8ClampedArray(width * height * 4);
+    for (let at = 0; at < mask.length; at++) { data.fill(mask[at], at * 4, at * 4 + 3); data[at * 4 + 3] = 255; }
+    return canvasOf(data);
+  };
+  const filtered = (rgba, mask) => {
+    const data = new Uint8ClampedArray(rgba);
+    for (let at = 0; at < mask.length; at++) {
+      if (mask[at]) continue;
+      const grey = 0.2126 * data[at * 4] + 0.7152 * data[at * 4 + 1] + 0.0722 * data[at * 4 + 2];
+      data.fill(grey, at * 4, at * 4 + 3);
+    }
+    return canvasOf(data);
+  };
+
+  const v = document.createElement('video'); v.muted = true; v.src = url;
+  await new Promise((res) => (v.onloadeddata = res));
+  const grab = document.createElement('canvas'); grab.width = width; grab.height = height;
+  const gctx = grab.getContext('2d', { willReadFrequently: true });
+  const N = 4;
+  const extra = holds ? 1 : 0;
+  const sheet = document.createElement('canvas'); sheet.width = width * (N + 2 + extra); sheet.height = height;
+  const x = sheet.getContext('2d');
+  x.drawImage(canvasOf(plate.data), 0, 0);
+  x.drawImage(filtered(plate.data, keep.mask), width, 0);
+  if (holds) {
+    const ox = width * (N + 2);
+    x.drawImage(canvasOf(plate.data), ox, 0);
+    x.lineWidth = 1; x.font = '9px sans-serif';
+    for (const hold of holds) {
+      x.strokeStyle = onRoute(hold, keep.route) ? '#0f0' : hold.kind === 'colour' ? '#f0f' : '#0ff';
+      x.strokeRect(ox + hold.left + 0.5, hold.top + 0.5, hold.right - hold.left, hold.bottom - hold.top);
+      x.fillStyle = '#000'; x.fillText(hold.kind === 'colour' ? Math.round(hold.hue) : hold.kind[0], ox + hold.left + 1, hold.top + 9);
+    }
+  }
+  const files = { plate: canvasOf(plate.data).toDataURL('image/png'), keep: maskPicture(keep.mask).toDataURL('image/png') };
+  for (let i = 0; i < N; i++) {
+    const t = r.duration * (0.2 + (0.6 * i) / (N - 1));
+    await new Promise((res) => { v.onseeked = res; v.currentTime = t; });
+    gctx.drawImage(v, 0, 0, width, height);
+    const frame = gctx.getImageData(0, 0, width, height).data;
+    const mask = new Uint8Array(keep.mask);
+    if (samples.length && keep.windowSize.w) {
+      const corner = climberWindowAt(samples, t, keep.windowSize, width, height);
+      const person = keep.matte(frame, { ...corner, ...keep.windowSize });
+      for (let at = 0; at < mask.length; at++) if (person[at]) mask[at] = 255;
+    }
+    const out = filtered(frame, mask);
+    x.drawImage(out, width * (i + 2), 0);
+    files['frame' + i] = out.toDataURL('image/png');
+    files['source' + i] = grab.toDataURL('image/png');
+  }
+  window.devResult(JSON.stringify({ sheet: sheet.toDataURL('image/jpeg', 0.9), files, routeHue: keep.routeHue, info: { byModel: keep.byModel, route: keep.route || null, holds: holds ? holds.length : 0, list: holds ? holds.map((h) => ({ kind: h.kind, hue: h.hue, lab: h.lab, sat: h.sat, area: h.area, own: h.own, x: h.x, y: h.y, score: h.score, near: h.near })) : [], samples }, width, height }));
+} catch (e) { window.devResult(JSON.stringify({ error: String(e && e.stack || e) })); }
+</script>

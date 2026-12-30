@@ -1,4 +1,4 @@
-// Dev check: CLIMBCUT_DEV_SCRIPT=scripts/dev/e2e.js E2E_OUT=<dir> E2E_VIDEOS=a.mp4;b.mp4 [E2E_MUSIC=x.wav] electron .
+// Dev check: CLIMBCUT_DEV_SCRIPT=scripts/dev/e2e.js E2E_OUT=<dir> E2E_VIDEOS=a.mp4;b.mp4 [E2E_MUSIC=x.wav] [E2E_GRAY=1] electron .
 // Drives the real window: loads clips, waits for analysis, saves screenshots, exports.
 const fs = require('node:fs');
 const path = require('node:path');
@@ -19,6 +19,10 @@ module.exports = async ({ win, app, allow }) => {
       await sleep(1000);
     }
     console.log('clips', JSON.stringify(await js(`window.__climbcut.state.clips.map(c => ({ n: c.name, target: c.targetId, tracks: c.tracks.length, trim: c.trim, found: c.climbFound, d: c.duration }))`)));
+    if (process.env.E2E_GRAY) {
+      await js(`document.getElementById('gray').click()`);
+      console.log('gray', JSON.stringify(await js(`window.__climbcut.state.clips.map(c => ({ n: c.name, holds: c.holds ? c.holds.length : null, route: c.route, hue: c.routeHue }))`)));
+    }
     await js(`document.getElementById('playBtn').click()`);
     await sleep(1500);
     await shot('2-result');
