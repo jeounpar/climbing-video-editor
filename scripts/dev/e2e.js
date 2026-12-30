@@ -32,6 +32,11 @@ module.exports = async ({ win, app, allow }) => {
       await sleep(500); await shot('2b-picked');
       await js(`document.querySelector('[data-view=result]').click()`); await sleep(500); await shot('2c-picked-result');
       await js(`document.querySelector('[data-view=source]').click()`); await sleep(300);
+      if (process.env.E2E_CLICK) {
+        const [fx, fy] = process.env.E2E_CLICK.split(',').map(Number);
+        console.log('click', await js(`(() => { const c = window.__climbcut.state.clips[0]; const cv = document.querySelector('canvas'); const r = cv.getBoundingClientRect(); const before = c.chosen.size; cv.dispatchEvent(new MouseEvent('click', { clientX: r.left + ${fx} * r.width, clientY: r.top + ${fy} * r.height, bubbles: true })); const id = c.owner[Math.floor(${fy} * c.plate.height) * c.plate.width + Math.floor(${fx} * c.plate.width)]; const h = id ? c.holds[id - 1] : null; return JSON.stringify({ hold: h && { kind: h.kind, hue: h.hue && Math.round(h.hue), score: +h.score.toFixed(2), area: h.area }, before, after: c.chosen.size }); })()`));
+        await sleep(500); await shot('2d-clicked');
+      }
       await js(`document.getElementById('holdResetBtn').click()`); console.log('reset', await js(`(() => { const c = window.__climbcut.state.clips[0]; return JSON.stringify({ chosen: c.chosen, auto: c.auto.size }); })()`));
       await js(`document.querySelector('[data-view=result]').click()`);
     }

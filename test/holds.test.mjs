@@ -37,7 +37,7 @@ test('model output becomes holds: weak and repeated candidates are dropped, mask
   };
   put(0, 100, 100, 40, 40, 0.9, 1);
   put(1, 102, 101, 40, 40, 0.6, 1); // the same hold again
-  put(2, 300, 200, 40, 40, 0.1, 1); // too weak
+  put(2, 300, 200, 40, 40, 0.02, 1); // too weak
   put(3, 300, 300, 60, 20, 0.5, 1);
   const found = decodeHolds(rows, candidates, weights);
   assert.equal(found.length, 2);
@@ -149,4 +149,23 @@ test('holds are chosen one by one, starting from the ones worked out', () => {
   assert.equal(middle(holds[1]), 255, 'the other red holds stay');
   assert.equal(middle(holds[7]), 0, 'the other pink holds are not pulled in');
   assert.deepEqual([...kept.auto], holds.slice(0, 6), 'what the app would pick is still reported');
+});
+
+test('a hold the model only guessed at can be chosen but is never picked by the app', () => {
+  const { plate, holds } = wall([...route(RED), ...elsewhere(PINK)]);
+  // the same place found twice: a guess laid over a sure hold must not take its pixels
+  const twin = { ...holds[1], mask: holds[1].mask.slice(), score: 0.1 };
+  const guess = { ...holds[2], mask: holds[2].mask.slice(), score: 0.1 };
+  holds[2].score = 0.1; // this red hold is now only a guess
+  holds.forEach((hold) => { if (hold.score === undefined) hold.score = 0.9; });
+  holds[2].score = 0.1;
+  holds.push(twin);
+  const kept = prepareKeep(plate, climber(), holds);
+  assert.ok(kept.auto.has(holds[1]) && !kept.auto.has(holds[2]) && !kept.auto.has(twin));
+  const middle = (hold, mask) => mask[Math.floor((hold.top + hold.bottom) / 2) * WIDTH + Math.floor((hold.left + hold.right) / 2)];
+  assert.equal(middle(holds[1], kept.mask), 255, 'the sure hold keeps its pixels under the guess');
+  assert.equal(middle(holds[2], kept.mask), 0);
+  const chosen = new Set([...kept.auto, holds[2]]);
+  assert.equal(middle(holds[2], prepareKeep(plate, climber(), holds, chosen).mask), 255, 'chosen by hand');
+  assert.ok(guess);
 });

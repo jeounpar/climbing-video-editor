@@ -2,7 +2,7 @@
 // Works on a still-camera clip, from a "plate": the scene with the climber removed.
 // Pictures are RGBA bytes, row by row; masks are one byte per pixel, 0 or 255.
 
-import { colourHolds, pickRoute, onRoute, holdsMask } from './holds.mjs';
+import { colourHolds, pickRoute, onRoute, isSure, holdsMask } from './holds.mjs';
 
 const BINS = 36; // hue bins of 10 degrees
 const VIVID = 110; // saturation a pixel needs to count when looking for the route colour
@@ -292,6 +292,6 @@ export function prepareKeep(plate, samples, holds = null, chosen = null) {
   const route = pickRoute(holds, samples);
   const coloured = route && route.kind === 'colour';
   const routeHue = coloured ? { low: route.low, high: route.high } : null;
-  const auto = new Set(coloured ? holds.filter((hold) => onRoute(hold, route)) : []);
+  const auto = new Set(coloured ? holds.filter((hold) => isSure(hold) && onRoute(hold, route)) : []);
   return { routeHue, route, mask: holdsMask(plate, holds, owner, chosen || auto), windowSize, byModel: true, owner, auto };
 }

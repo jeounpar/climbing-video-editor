@@ -2,7 +2,8 @@
 // each hold's colour, which colour is the climber's route, and the mask of that route's holds.
 // Pictures are RGBA bytes, row by row; masks are one byte per pixel, 0 or 255.
 
-const MIN_SCORE = 0.25;
+const MIN_SCORE = 0.05; // below SURE a hold is only a guess: the user can still pick it, the app does not
+export const SURE = 0.25;
 const MAX_OVERLAP = 0.6; // boxes overlapping more than this are the same hold found twice
 const BINS = 36; // hue bins of 10 degrees
 const VIVID = 70; // saturation of a pixel that shows a hold's colour
@@ -119,7 +120,9 @@ export function rasterizeHolds(holds, protos, scale, width, height, inputSize) {
 export function colourHolds(plate, holds) {
   const { data, width, height } = plate;
   const owner = new Int32Array(width * height);
-  const order = holds.map((_, index) => index).sort((a, b) => holds[b].area - holds[a].area);
+  // a smaller hold on a bigger one owns its pixels, and a guess never takes pixels from a sure hold
+  const sure = (hold) => (hold.score === undefined || hold.score >= SURE ? 1 : 0);
+  const order = holds.map((_, index) => index).sort((a, b) => sure(holds[a]) - sure(holds[b]) || holds[b].area - holds[a].area);
   for (const index of order) {
     const hold = holds[index];
     const span = hold.right - hold.left;
@@ -251,7 +254,8 @@ const inHues = (hue, range) => {
  * @param samples  the climber's track, boxes normalized to the picture
  * @returns { kind: 'colour', low, high } | { kind: 'white' | 'black' } | null when nothing stands out
  */
-export function pickRoute(holds, samples) {
+export function pickRoute(all, samples) {
+  const holds = all.filter(isSure);
   if (!holds.length || !samples.length) return null;
   const step = Math.max(1, Math.floor(samples.length / 300));
   const visits = [];
@@ -286,6 +290,9 @@ export function pickRoute(holds, samples) {
   }
   return best;
 }
+
+/** False for a hold the model only guessed at. */
+export const isSure = (hold) => hold.score === undefined || hold.score >= SURE;
 
 export const onRoute = (hold, route) => !!route && hold.kind === route.kind && (route.kind !== 'colour' || inHues(hold.hue, route));
 
