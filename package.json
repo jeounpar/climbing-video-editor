@@ -1,7 +1,7 @@
 {
   "name": "climb-cut",
   "productName": "Climb Cut",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Auto-edits climbing videos for Instagram Reels and posts, fully on your computer",
   "main": "src/main/main.js",
   "license": "AGPL-3.0-only",
