@@ -6,6 +6,7 @@ models/*.tflite
 models/*.onnx
 !models/yolo26n-climb.onnx
 !models/holds.onnx
+!models/climber.onnx
 training/
 runs/
 *.mp4

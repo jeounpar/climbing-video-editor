@@ -76,7 +76,7 @@ async function createDetector() {
   };
 }
 
-function getDetector() {
+export function getDetector() {
   if (!detectorPromise) {
     detectorPromise = createDetector();
     detectorPromise.catch(() => (detectorPromise = null));
@@ -84,7 +84,7 @@ function getDetector() {
   return detectorPromise;
 }
 
-function seek(video, t) {
+export function seek(video, t) {
   return new Promise((resolve, reject) => {
     const done = () => {
       video.removeEventListener('seeked', done);
@@ -98,7 +98,7 @@ function seek(video, t) {
   });
 }
 
-function loadVideo(url) {
+export function loadVideo(url) {
   return new Promise((resolve, reject) => {
     const video = document.createElement('video');
     video.muted = true;

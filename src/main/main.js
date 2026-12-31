@@ -204,10 +204,29 @@ async function uniquePath(dir, base) {
   }
 }
 
-// Files the colour-keep filter needs: the mask of holds to keep, and the scene without the climber.
+// The scene without the climber, from the source itself: sharper than the preview copy, for finding holds.
+ipcMain.handle('sharp-plate', async (_e, { file, duration, width, height }) => {
+  const stat = await fsp.stat(file);
+  await fsp.mkdir(workDir(), { recursive: true });
+  const picture = path.join(workDir(), `plate-${hashOf(file, stat)}-${width}x${height}.png`);
+  await buildOnce(picture, (part) => ff.makePlate(file, part, duration, width, height));
+  return allow(picture);
+});
+
+const outlinesFile = (tag) => path.join(workDir(), `outlines-${tag}.gray`);
+
+// The climber's outlines for an export arrive in batches, ahead of the export itself.
+ipcMain.handle('append-outlines', async (_e, { tag, bytes }) => {
+  if (!/^[a-z0-9]+$/i.test(tag)) throw new Error('bad tag');
+  await fsp.mkdir(workDir(), { recursive: true });
+  await fsp.appendFile(outlinesFile(tag), bytes);
+});
+
+// Files the colour-keep filter needs: the mask of holds to keep, and the climber's outlines or else the scene without the climber.
 async function prepareGray(jobId, clip, tag) {
   const { width, height, keepPng, sourceDuration } = clip.gray;
   const gray = { ...clip.gray, keepFile: await writeTemp(`keep-${tag}.png`, Buffer.from(keepPng.split(',')[1], 'base64')) };
+  if (gray.person) return { ...gray, personFile: outlinesFile(gray.person.tag) };
   if (!gray.window) return gray;
   const stat = await fsp.stat(clip.src);
   const plateFile = path.join(workDir(), `plate-${hashOf(clip.src, stat)}-${width}x${height}.nut`);
@@ -228,6 +247,7 @@ async function renderClip(jobId, clip, outFile, onProgress) {
     await ff.renderClip({ ...clip, gray, graphFile, labelFile, outFile }, onProgress, (child) => jobs.set(jobId, child));
   } finally {
     if (gray) fsp.unlink(gray.keepFile).catch(() => {});
+    if (clip.gray && clip.gray.person) fsp.unlink(outlinesFile(clip.gray.person.tag)).catch(() => {});
     fsp.unlink(graphFile).catch(() => {});
     if (labelFile) fsp.unlink(labelFile).catch(() => {});
   }

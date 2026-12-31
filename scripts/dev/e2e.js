@@ -1,4 +1,4 @@
-// Dev check: CLIMBCUT_DEV_SCRIPT=scripts/dev/e2e.js E2E_OUT=<dir> E2E_VIDEOS=a.mp4;b.mp4 [E2E_MUSIC=x.wav] [E2E_GRAY=1] electron .
+// Dev check: CLIMBCUT_DEV_SCRIPT=scripts/dev/e2e.js E2E_OUT=<dir> E2E_VIDEOS=a.mp4;b.mp4 [E2E_MUSIC=x.wav] [E2E_GRAY=1] [E2E_OUTLINES=1] [E2E_TRIM=start,end] electron .
 // Drives the real window: loads clips, waits for analysis, saves screenshots, exports.
 const fs = require('node:fs');
 const path = require('node:path');
@@ -23,6 +23,14 @@ module.exports = async ({ win, app, allow }) => {
     if (process.env.E2E_GRAY) {
       await js(`document.getElementById('gray').click()`);
       console.log('gray', JSON.stringify(await js(`window.__climbcut.state.clips.map(c => ({ n: c.name, holds: c.holds ? c.holds.length : null, route: c.route, hue: c.routeHue }))`)));
+    }
+    if (process.env.E2E_GRAY && process.env.E2E_OUTLINES) {
+      const t = Date.now();
+      for (;;) {
+        const c = await js(`(() => { const c = window.__climbcut.state.clips[0]; return { off: !!c.outlineOff, n: c.outlines ? c.outlines.size : 0, busy: c.outlineProgress != null }; })()`);
+        if (c.off || (c.n && !c.busy)) { console.log('outlines', JSON.stringify(c), 'ms', Date.now() - t); break; }
+        await sleep(1000);
+      }
     }
     if (process.env.E2E_GRAY) {
       // click a hold of another colour, then the same hold again

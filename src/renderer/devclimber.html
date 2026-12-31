@@ -1,0 +1,43 @@
+<!doctype html><meta charset="utf-8"><title>dev climber outlines</title>
+<script type="module">
+// Dev check of the climber's outlines: DEV_PAGE=devclimber electron scripts/dev/analyze.js <video> <out.json>
+// Writes a sheet: for a few moments, the square the model looked at with its outline tinted, and the time each took.
+import { analyzeVideo } from './analyze.mjs';
+import { pickTarget } from '../shared/tracker.mjs';
+import { climberWindowSize } from '../shared/colorkeep.mjs';
+import { outlineClimber, outlineSquare } from './climbermodel.mjs';
+import { SIDE, RATE, unpackBits } from '../shared/outline.mjs';
+const url = new URLSearchParams(location.search).get('v');
+try {
+  const r = await analyzeVideo(url);
+  if (!r.plate) throw new Error('moving camera: no plate');
+  const { width, height } = r.plate;
+  const target = pickTarget(r.tracks, r.duration);
+  const square = outlineSquare(climberWindowSize(target.samples, width, height), width, height);
+  const steps = Array.from({ length: 8 }, (_, index) => Math.round(r.duration * (0.15 + 0.1 * index) * RATE));
+  const video = document.createElement('video'); video.muted = true; video.src = url;
+  await new Promise((done) => (video.onloadeddata = done));
+  const sheet = document.createElement('canvas'); sheet.width = SIDE * steps.length; sheet.height = SIDE * 2;
+  const context = sheet.getContext('2d');
+  const found = new Map();
+  let before = performance.now();
+  const times = [];
+  const made = await outlineClimber({ url, plate: r.plate, samples: target.samples, square, steps, onOutline: (step, outline) => { found.set(step, outline); times.push(Math.round(performance.now() - before)); before = performance.now(); } });
+  if (!made) throw new Error('no model or no graphics card');
+  for (const [index, step] of steps.entries()) {
+    const outline = found.get(step);
+    await new Promise((done) => { video.onseeked = done; video.currentTime = step / RATE + 1 / 60; });
+    const scale = square / SIDE;
+    for (const row of [0, 1]) context.drawImage(video, outline.x * scale, outline.y * scale, square, square, index * SIDE, row * SIDE, SIDE, SIDE);
+    const image = context.getImageData(index * SIDE, SIDE, SIDE, SIDE);
+    const mask = unpackBits(outline.bits);
+    for (let at = 0; at < mask.length; at++) {
+      if (mask[at]) continue;
+      const grey = 0.2126 * image.data[at * 4] + 0.7152 * image.data[at * 4 + 1] + 0.0722 * image.data[at * 4 + 2];
+      image.data.fill(grey * 0.5, at * 4, at * 4 + 3);
+    }
+    context.putImageData(image, index * SIDE, SIDE);
+  }
+  window.devResult(JSON.stringify({ sheet: sheet.toDataURL('image/jpeg', 0.9), square, width, height, steps, times }));
+} catch (e) { window.devResult(JSON.stringify({ error: String(e && e.stack || e) })); }
+</script>

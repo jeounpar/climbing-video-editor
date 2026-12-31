@@ -76,7 +76,7 @@ export function pickRouteHue(plate, samples) {
 const inRange = (hue, range) => (range.low < range.high ? hue >= range.low && hue < range.high : hue >= range.low || hue < range.high);
 
 // 3x3 minimum (grow = false) or maximum (grow = true), done as rows then columns.
-function morph(mask, width, height, grow, scratch) {
+export function morph(mask, width, height, grow, scratch) {
   const pick = grow ? Math.max : Math.min;
   for (let y = 0; y < height; y++) {
     const row = y * width;
@@ -97,7 +97,7 @@ function repeatMorph(mask, width, height, grow, times, scratch) {
 }
 
 // Labels the 4-connected regions of non-zero pixels; returns the label map and each region's size.
-function regions(mask, width, height) {
+export function regions(mask, width, height) {
   const labels = new Int32Array(width * height);
   const sizes = [0];
   const stack = [];
@@ -206,11 +206,12 @@ function toYuv(data, at, into, to) {
 }
 
 // The export redoes this in FFmpeg from the same numbers.
-export const MATTE = { brighter: 28, darker: 0.45, chroma: 8, open: 1, close: 4, feather: 1.5 };
+export const MATTE = { brighter: 28, darker: 0.45, chroma: 8, shade: 0.5, open: 1, close: 4, feather: 1.5 };
 
 /**
  * Finds the climber as whatever differs from the plate inside a window around them. A shadow only
- * darkens the wall and keeps its colour, so it is not taken for the climber.
+ * darkens the wall and keeps its colour, so it is not taken for the climber. On a coloured hold a
+ * shadow also dims the colour, so the more colour the plate has, the more it may change.
  * @returns function (frame RGBA bytes, window { x, y, w, h } in pixels) => mask of the whole picture
  */
 export function createMatte(plate) {
@@ -236,8 +237,8 @@ export function createMatte(plate) {
         const differs =
           now[0] > luma + MATTE.brighter ||
           now[0] < luma * MATTE.darker ||
-          Math.abs(now[1] - base[at * 3 + 1]) > MATTE.chroma ||
-          Math.abs(now[2] - base[at * 3 + 2]) > MATTE.chroma;
+          Math.abs(now[1] - base[at * 3 + 1]) > MATTE.chroma + MATTE.shade * Math.abs(base[at * 3 + 1] - 128) ||
+          Math.abs(now[2] - base[at * 3 + 2]) > MATTE.chroma + MATTE.shade * Math.abs(base[at * 3 + 2] - 128);
         part[y * window.w + x] = differs ? 255 : 0;
       }
     }

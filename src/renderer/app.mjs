@@ -3,6 +3,8 @@ import { pickTarget } from '../shared/tracker.mjs';
 import { FORMATS, clamp, buildCameraPath, toRenderPlan, frameExpression } from '../shared/camera.mjs';
 import { MATTE, prepareKeep, createMatte, climberWindowAt } from '../shared/colorkeep.mjs';
 import { findHolds } from './holdmodel.mjs';
+import { outlineClimber, outlineSquare } from './climbermodel.mjs';
+import { SIDE, RATE, FEATHER, outlineAt } from '../shared/outline.mjs';
 import { detectBeats, snapToBeat, beatLength } from '../shared/beats.mjs';
 
 const api = window.api;
@@ -131,7 +133,7 @@ async function pump() {
       clip.targetId = target ? target.id : null;
       clip.trim = { start: 0, end: clip.duration };
       // holds and volumes on the wall, for the colour-keep filter; without the model it goes by colour alone
-      clip.holds = clip.plate ? await findHolds(clip.plate).catch(() => null) : null;
+      clip.holds = clip.plate ? await findHolds(clip.plate, await sharpPlate(clip)).catch(() => null) : null;
       refreshKeep(clip);
       clip.status = 'ready';
     } catch (err) {
@@ -143,6 +145,20 @@ async function pump() {
     if (clip.id === state.activeId) loadActive();
   }
   working = false;
+}
+
+// The empty wall at twice the preview's size, straight from the source: the hold model misses holds on the soft preview copy.
+async function sharpPlate(clip) {
+  try {
+    const file = await api.sharpPlate({ file: clip.file, duration: clip.duration, width: clip.plate.width * 2, height: clip.plate.height * 2 });
+    const picture = new Image();
+    picture.src = api.mediaUrl(file);
+    await picture.decode();
+    return picture;
+  } catch (err) {
+    console.warn('no sharp plate, finding holds on the preview copy', err);
+    return null;
+  }
 }
 
 const targetSamples = (clip) => {
@@ -165,6 +181,70 @@ function refreshKeep(clip) {
 }
 
 const grayOn = (clip) => state.gray && !!clip.keep;
+
+// ---------------------------------------------------------------- climber outlines
+let outlining = Promise.resolve();
+
+// Steps of the clip's cut that have no outline yet.
+function missingOutlines(clip, outlines) {
+  const steps = [];
+  for (let step = Math.floor(clip.trim.start * RATE); step <= Math.ceil(clip.trim.end * RATE); step++) {
+    if (!outlines.has(step)) steps.push(step);
+  }
+  return steps;
+}
+
+async function cutOutlines(clip) {
+  if (!state.clips.includes(clip) || !clip.plate || clip.outlineOff || !targetSamples(clip).length || !clip.windowSize.w) return;
+  clip.outlines = clip.outlines || new Map();
+  // kept apart from clip.outlines: picking another person throws those away while this still runs
+  const outlines = clip.outlines;
+  const steps = missingOutlines(clip, outlines);
+  if (!steps.length) return;
+  clip.outlineSquare = clip.outlineSquare || outlineSquare(clip.windowSize, clip.plate.width, clip.plate.height);
+  clip.outlineAbort = new AbortController();
+  let done = 0;
+  const onOutline = (step, outline) => {
+    outlines.set(step, outline);
+    clip.outlineProgress = ++done / steps.length;
+    shown.clipId = null;
+    if (state.job && state.job.outlining) $('jobProgress').style.width = `${Math.round(clip.outlineProgress * 100)}%`;
+    if (clip.id === state.activeId) updateStageInfo();
+  };
+  try {
+    const made = await outlineClimber({ url: clip.proxyUrl, plate: clip.plate, samples: targetSamples(clip), square: clip.outlineSquare, steps, onOutline, signal: clip.outlineAbort.signal });
+    if (!made) clip.outlineOff = true;
+  } finally {
+    clip.outlineProgress = null;
+    if (clip.id === state.activeId) updateStageInfo();
+  }
+}
+
+// Cuts the climber out for the clip's cut, one clip at a time. Settles when the outlines are all there or cannot be made.
+function ensureOutlines(clip) {
+  outlining = outlining
+    .then(() => cutOutlines(clip))
+    .catch((err) => {
+      if (err.name === 'AbortError') return;
+      console.warn('climber outlines failed', err);
+      clip.outlineOff = true;
+      toast(`${clip.name}: 등반자 윤곽을 따지 못해 벽과 비교하는 방식으로 색을 남깁니다.`, { error: true });
+    });
+  return outlining;
+}
+
+function wantOutlines() {
+  const clip = activeClip();
+  if (state.gray && clip && clip.status === 'ready') ensureOutlines(clip);
+}
+
+function dropOutlines(clip) {
+  if (clip.outlineAbort) clip.outlineAbort.abort();
+  clip.outlines = null;
+  clip.outlineSquare = null;
+}
+
+const outlinesOn = (clip) => !!clip.outlines && !clip.outlineOff;
 
 function statusText(clip) {
   switch (clip.status) {
@@ -244,6 +324,7 @@ function renderLibrary() {
 
 function removeClip(clip) {
   if (clip.abort) clip.abort.abort();
+  dropOutlines(clip);
   state.clips = state.clips.filter((c) => c !== clip);
   if (state.activeId === clip.id) state.activeId = state.clips[0] ? state.clips[0].id : null;
   renderLibrary();
@@ -312,6 +393,7 @@ function loadActive() {
   $('busy').classList.toggle('hidden', !busy);
   updateStageInfo();
   updateButtons();
+  wantOutlines();
 }
 
 function updateStageInfo() {
@@ -406,8 +488,9 @@ function updateMask(clip) {
     shown.image = maskContext.createImageData(width, height);
   }
   const samples = targetSamples(clip);
+  const outline = outlinesOn(clip) ? outlineAt(clip.outlines, video.currentTime) : null;
   let person = null;
-  if (samples.length && clip.windowSize.w) {
+  if (!outline && samples.length && clip.windowSize.w) {
     smallContext.drawImage(video, 0, 0, width, height);
     const corner = climberWindowAt(samples, video.currentTime, clip.windowSize, width, height);
     clip.matte = clip.matte || createMatte(clip.plate);
@@ -416,8 +499,22 @@ function updateMask(clip) {
   const alpha = shown.image.data;
   for (let at = 0; at < clip.keep.length; at++) alpha[at * 4 + 3] = clip.keep[at] || (person && person[at]) ? 255 : 0;
   maskContext.putImageData(shown.image, 0, 0);
+  if (outline) drawOutline(clip, outline);
   shown.clipId = clip.id;
   shown.time = video.currentTime;
+}
+
+const outlineCanvas = document.createElement('canvas');
+outlineCanvas.width = outlineCanvas.height = SIDE;
+const outlineContext = outlineCanvas.getContext('2d');
+const outlineImage = outlineContext.createImageData(SIDE, SIDE);
+
+// Adds the climber's outline to the mask of what stays in colour.
+function drawOutline(clip, outline) {
+  for (let at = 0; at < outline.mask.length; at++) outlineImage.data[at * 4 + 3] = outline.mask[at];
+  outlineContext.putImageData(outlineImage, 0, 0);
+  const size = clip.outlineSquare / SIDE;
+  maskContext.drawImage(outlineCanvas, outline.x * size, outline.y * size, SIDE * size, SIDE * size);
 }
 
 function drawPicture(clip, sx, sy, sw, sh) {
@@ -649,7 +746,10 @@ function setupTimeline() {
     if (drag !== 'seek') updateClipRow(clip);
   };
   tl.addEventListener('pointermove', move);
-  tl.addEventListener('pointerup', () => (drag = null));
+  tl.addEventListener('pointerup', () => {
+    drag = null;
+    wantOutlines();
+  });
   tl.addEventListener('pointercancel', () => (drag = null));
 }
 
@@ -735,7 +835,7 @@ function grayJob(clip, fps, frames) {
   const { width, height } = clip.plate;
   const samples = targetSamples(clip);
   const size = clip.windowSize;
-  const job = { width, height, keepPng: keepPng(clip), sourceDuration: clip.duration, window: null, matte: MATTE };
+  const job = { width, height, keepPng: keepPng(clip), sourceDuration: clip.duration, window: null, matte: MATTE, frames };
   if (!samples.length || !size.w) return job;
   const first = Math.round(clip.trim.start * fps);
   const corners = Array.from({ length: frames }, (_, frame) => climberWindowAt(samples, (first + frame) / fps, size, width, height));
@@ -770,6 +870,46 @@ function buildClipJob(clip, label, fps) {
   };
 }
 
+// The climber's outline for every frame of the export, handed over in batches for FFmpeg to read as a video.
+async function attachOutlines(clip, job) {
+  if (!job.gray || !job.gray.window || !outlinesOn(clip)) return job;
+  const scale = SIDE / clip.outlineSquare;
+  const even = (value) => Math.max(SIDE, Math.round(value / 2) * 2);
+  const [width, height] = [even(clip.plate.width * scale), even(clip.plate.height * scale)];
+  const tag = `${clip.id}x${Date.now().toString(36)}`;
+  const first = Math.round(clip.trim.start * job.fps);
+  const corners = [];
+  const BATCH = 16;
+  let batch = new Uint8Array(BATCH * SIDE * SIDE);
+  for (let frame = 0; frame < job.gray.frames; frame++) {
+    const outline = outlineAt(clip.outlines, (first + frame) / job.fps) || { x: 0, y: 0, mask: new Uint8Array(SIDE * SIDE) };
+    corners.push({ x: clamp(outline.x, 0, width - SIDE), y: clamp(outline.y, 0, height - SIDE) });
+    batch.set(outline.mask, (frame % BATCH) * SIDE * SIDE);
+    const filled = (frame % BATCH) + 1;
+    if (filled < BATCH && frame < job.gray.frames - 1) continue;
+    await api.appendOutlines(tag, batch.subarray(0, filled * SIDE * SIDE));
+    batch = new Uint8Array(BATCH * SIDE * SIDE);
+  }
+  const person = { tag, side: SIDE, width, height, feather: FEATHER, x: frameExpression(corners.map((corner) => corner.x)), y: frameExpression(corners.map((corner) => corner.y)) };
+  return { ...job, gray: { ...job.gray, window: null, person } };
+}
+
+// With the colour-keep filter on, an export waits for the outlines of its clips. Null when the wait was called off.
+async function exportJobs(clips, build) {
+  if (state.gray) {
+    state.job = { id: null, outlining: true };
+    $('jobText').textContent = '등반자 윤곽 따는 중';
+    $('jobProgress').style.width = '0%';
+    $('jobBar').classList.remove('hidden');
+    updateButtons();
+    for (const clip of clips) await ensureOutlines(clip);
+    if (state.job.canceled) return null;
+  }
+  const jobs = [];
+  for (const [index, clip] of clips.entries()) jobs.push(await attachOutlines(clip, build(clip, index)));
+  return jobs;
+}
+
 const musicJob = () => (state.music ? { file: state.music.file, offset: musicStart(), volume: state.musicVolume / 100 } : null);
 const stem = (name) => name.replace(/\.[^.]+$/, '');
 const suffix = () => (state.format === 'reels' ? '릴스' : `게시물 ${FORMATS[state.format].ratio.replace(':', 'x')}`);
@@ -795,7 +935,9 @@ async function exportClips(clips) {
   let last = null;
   for (const [i, clip] of clips.entries()) {
     const text = clips.length > 1 ? `내보내는 중 (${i + 1}/${clips.length}) · ${clip.name}` : `내보내는 중 · ${clip.name}`;
-    const r = await runJob(text, { outName: `${stem(clip.name)} - ${suffix()}.mp4`, clips: [buildClipJob(clip, null, exportFps([clip]))], music: musicJob() });
+    const jobs = await exportJobs([clip], () => buildClipJob(clip, null, exportFps([clip])));
+    if (!jobs) break;
+    const r = await runJob(text, { outName: `${stem(clip.name)} - ${suffix()}.mp4`, clips: jobs, music: musicJob() });
     if (r.canceled) break;
     if (r.ok) {
       done++;
@@ -812,7 +954,8 @@ async function exportClips(clips) {
 
 async function exportCompilation(clips) {
   const fps = exportFps(clips);
-  const jobs = clips.map((clip, i) => buildClipJob(clip, state.labels ? `시도 ${i + 1}/${clips.length}` : null, fps));
+  const jobs = await exportJobs(clips, (clip, i) => buildClipJob(clip, state.labels ? `시도 ${i + 1}/${clips.length}` : null, fps));
+  if (!jobs) return endJob();
   const r = await runJob(`시도 ${clips.length}개를 한 편으로 만드는 중`, { outName: `시도 모음 ${clips.length}개 - ${suffix()}.mp4`, clips: jobs, music: musicJob() });
   endJob();
   if (r.ok) toast('시도 모음 영상을 저장했습니다.', { file: r.outFile });
@@ -872,6 +1015,7 @@ function wire() {
   };
   $('gray').onchange = (e) => {
     state.gray = e.target.checked;
+    wantOutlines();
     updateStageInfo();
   };
 
@@ -924,6 +1068,7 @@ function wire() {
     if (!clip || clip.status !== 'ready') return;
     clip.trim = { start: 0, end: clip.duration };
     updateClipRow(clip);
+    wantOutlines();
   };
 
   canvas.addEventListener('click', (e) => {
@@ -963,6 +1108,8 @@ function wire() {
     if (best && best.id !== clip.targetId) {
       clip.targetId = best.id;
       refreshKeep(clip);
+      dropOutlines(clip);
+      wantOutlines();
       updateClipRow(clip);
       updateStageInfo();
     }
@@ -982,7 +1129,12 @@ function wire() {
   $('exportOne').onclick = () => exportClips([activeClip()]);
   $('exportBatch').onclick = () => exportClips(checkedClips());
   $('exportCompile').onclick = () => exportCompilation(checkedClips());
-  $('jobCancel').onclick = () => state.job && api.cancelExport(state.job.id);
+  $('jobCancel').onclick = () => {
+    if (!state.job) return;
+    if (!state.job.outlining) return api.cancelExport(state.job.id);
+    state.job.canceled = true;
+    for (const clip of state.clips) if (clip.outlineAbort) clip.outlineAbort.abort();
+  };
 
   api.onProgress(({ id, stage, p }) => {
     if (stage === 'export' && state.job && state.job.id === id) {

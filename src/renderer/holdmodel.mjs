@@ -24,10 +24,11 @@ async function createEngine() {
 }
 
 /**
- * @param plate { data, width, height }
+ * @param plate   { data, width, height }
+ * @param picture the same scene as a sharper picture to look at, when there is one; the holds still come back at the plate's size
  * @returns holds as rasterizeHolds gives them, or null when there is no model
  */
-export async function findHolds(plate) {
+export async function findHolds(plate, picture = null) {
   if (!enginePromise) enginePromise = createEngine().catch(() => null);
   let engine = await enginePromise;
   if (!engine) return null;
@@ -43,7 +44,7 @@ export async function findHolds(plate) {
   context.fillStyle = 'rgb(114,114,114)';
   context.fillRect(0, 0, SIZE, SIZE);
   context.imageSmoothingQuality = 'high';
-  context.drawImage(source, 0, 0, Math.round(width * scale), Math.round(height * scale));
+  context.drawImage(picture || source, 0, 0, Math.round(width * scale), Math.round(height * scale));
   const pixels = context.getImageData(0, 0, SIZE, SIZE).data;
   const plane = SIZE * SIZE;
   const input = new Float32Array(3 * plane);

@@ -88,7 +88,8 @@ function musicChain(music, inputIndex, duration, label) {
 }
 
 // The scene without the climber: the per-pixel median of frames spread over the clip. Built from the
-// source with the same scaling the export uses, so the two can be compared pixel by pixel.
+// source with the same scaling the export uses, so the two can be compared pixel by pixel. A dest ending in
+// .png gives a picture the window can load.
 const PLATE_FRAMES = 21;
 function makePlate(src, dest, duration, width, height, onChild) {
   const args = ['-nostdin', '-y', '-v', 'error'];
@@ -98,21 +99,38 @@ function makePlate(src, dest, duration, width, height, onChild) {
     graph.push(`[${index}:v]trim=end_frame=1,scale=${width}:${height}:flags=bilinear,format=yuv444p,setpts=0[f${index}]`);
   }
   graph.push(Array.from({ length: PLATE_FRAMES }, (_, index) => `[f${index}]`).join('') + `xmedian=inputs=${PLATE_FRAMES}[plate]`);
-  args.push('-filter_complex', graph.join(';'), '-map', '[plate]', '-frames:v', '1', '-c:v', 'ffv1', '-pix_fmt', 'yuv444p', dest);
+  const format = dest.endsWith('.png') ? ['-c:v', 'png', '-pix_fmt', 'rgb24'] : ['-c:v', 'ffv1', '-pix_fmt', 'yuv444p'];
+  args.push('-filter_complex', graph.join(';'), '-map', '[plate]', '-frames:v', '1', ...format, dest);
   return run(FFMPEG, args, { onChild });
+}
+
+// The climber from outlines cut out beforehand: one square a frame, each put at its own place in the picture.
+function outlineMask(person, personIdx, keepIdx) {
+  return [
+    `[${personIdx}:v]format=gray,split[pa][pb]`,
+    `[pa]pad=${person.width}:${person.height}:0:0,lut=c0=0[black]`,
+    `[black][pb]overlay=x='${person.x}':y='${person.y}':format=yuv444,extractplanes=y[person]`,
+    `[${keepIdx}:v]format=gray,scale=${person.width}:${person.height}:flags=bilinear[keep]`,
+  ];
 }
 
 // Keeps colour where the mask says so and turns the rest grey; ends in [colour].
 // gray: { width, height, window?: { w, h, x, y (per-frame expressions) }, matte } plus the inputs' indexes.
 // matte is MATTE of shared/colorkeep.mjs, so the export finds the climber the way the preview does.
-function grayChain(clip, fps, plateIdx, keepIdx) {
-  const { width, height, window, matte } = clip.gray;
+function grayChain(clip, fps, plateIdx, keepIdx, personIdx) {
+  const { width, height, window, matte, person } = clip.gray;
   const lines = [`[0:v]fps=${fps},setpts=PTS-STARTPTS,format=yuv444p,split=${window ? 3 : 2}[c0][g0]${window ? '[s0]' : ''}`];
   let mask = `[${keepIdx}:v]format=gray`;
+  let feather = matte.feather;
+  if (person) {
+    lines.push(...outlineMask(person, personIdx, keepIdx));
+    mask = '[person][keep]blend=all_mode=lighten';
+    feather = person.feather;
+  }
   if (window) {
     lines.push(
       `[s0]scale=${width}:${height}:flags=bilinear[small]`,
-      `[small][${plateIdx}:v]lut2=c0='if(gt(x,y+${matte.brighter})+lt(x,${matte.darker}*y),255,0)':c1='if(gt(abs(x-y),${matte.chroma}),255,0)':c2='if(gt(abs(x-y),${matte.chroma}),255,0)'[d]`,
+      `[small][${plateIdx}:v]lut2=c0='if(gt(x,y+${matte.brighter})+lt(x,${matte.darker}*y),255,0)':c1='if(gt(abs(x-y),${matte.chroma}+${matte.shade}*abs(y-128)),255,0)':c2='if(gt(abs(x-y),${matte.chroma}+${matte.shade}*abs(y-128)),255,0)'[d]`,
       '[d]extractplanes=y+u+v[dy][du][dv]',
       '[dy][du]blend=all_mode=lighten[dyu]',
       `[dyu][dv]blend=all_mode=lighten,${[...Array(matte.open).fill('erosion'), ...Array(matte.open + matte.close).fill('dilation'), ...Array(matte.close).fill('erosion')].join(',')},split[pa][pb]`,
@@ -125,7 +143,7 @@ function grayChain(clip, fps, plateIdx, keepIdx) {
     mask = '[person][keep]blend=all_mode=lighten';
   }
   lines.push(
-    `${mask},gblur=sigma=${matte.feather},scale=${clip.srcW}:${clip.srcH}:flags=bilinear,split=3[ma][mb][mc]`,
+    `${mask},gblur=sigma=${feather},scale=${clip.srcW}:${clip.srcH}:flags=bilinear,split=3[ma][mb][mc]`,
     '[ma][mb][mc]mergeplanes=0x001020:yuv444p[mask]',
     '[g0]hue=s=0[grey]',
     '[grey][c0][mask]maskedmerge[colour]',
@@ -153,6 +171,12 @@ async function renderClip(clip, onProgress, onChild) {
   }
   let plateIdx = -1;
   let keepIdx = -1;
+  let personIdx = -1;
+  if (clip.gray && clip.gray.person) {
+    const { side } = clip.gray.person;
+    args.push('-f', 'rawvideo', '-pix_fmt', 'gray', '-s', `${side}x${side}`, '-framerate', String(fps), '-i', clip.gray.personFile);
+    personIdx = next++;
+  }
   if (clip.gray) {
     if (clip.gray.window) {
       args.push('-i', clip.gray.plateFile);
@@ -161,7 +185,7 @@ async function renderClip(clip, onProgress, onChild) {
     args.push('-i', clip.gray.keepFile);
     keepIdx = next++;
   }
-  const graph = clip.gray ? grayChain(clip, fps, plateIdx, keepIdx) : [];
+  const graph = clip.gray ? grayChain(clip, fps, plateIdx, keepIdx, personIdx) : [];
   let v =
     `${clip.gray ? '[colour]' : `[0:v]fps=${fps},setpts=PTS-STARTPTS,`}crop=${window.w}:${window.h}:'${clip.windowX}':'${clip.windowY}',` +
     // 4:4:4 here: on 4:2:0 a crop can only start on even pixels, which shows as 2-pixel hops in a slow pan.

@@ -238,6 +238,21 @@ test('the climber is found against the plate and a shadow is not', () => {
   assert.equal(mask[at(plate, 78, 20)], 0, 'outside the window');
 });
 
+test('a shadow on a coloured hold is not the climber, a limb across it is', () => {
+  const plate = wallPlate();
+  const paint = (data, left, top, size, colour) => {
+    for (let y = top; y < top + size; y++) for (let x = left; x < left + size; x++) data.set(colour, (y * plate.width + x) * 4);
+  };
+  paint(plate.data, 20, 60, 16, [230, 200, 30, 255]); // yellow hold
+  paint(plate.data, 70, 60, 16, [230, 200, 30, 255]);
+  const frame = Uint8Array.from(plate.data);
+  paint(frame, 20, 60, 16, [138, 120, 18, 255]); // the same yellow at 60% brightness
+  paint(frame, 70, 60, 16, [210, 160, 130, 255]); // skin
+  const mask = createMatte(plate)(frame, { x: 10, y: 40, w: 100, h: 60 });
+  assert.equal(mask[at(plate, 28, 68)], 0, 'shaded hold');
+  assert.equal(mask[at(plate, 78, 68)], 255, 'skin over the hold');
+});
+
 test('the window around the climber follows the track and stays inside the picture', () => {
   const samples = wallClimber();
   const size = climberWindowSize(samples, 540, 960);
