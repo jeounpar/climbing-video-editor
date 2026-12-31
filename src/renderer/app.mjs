@@ -1,6 +1,6 @@
 import { analyzeVideo } from './analyze.mjs';
 import { pickTarget } from '../shared/tracker.mjs';
-import { FORMATS, clamp, buildCameraPath, detectClimb, toRenderPlan, frameExpression } from '../shared/camera.mjs';
+import { FORMATS, clamp, buildCameraPath, toRenderPlan, frameExpression } from '../shared/camera.mjs';
 import { MATTE, prepareKeep, createMatte, climberWindowAt } from '../shared/colorkeep.mjs';
 import { findHolds } from './holdmodel.mjs';
 import { detectBeats, snapToBeat, beatLength } from '../shared/beats.mjs';
@@ -129,7 +129,7 @@ async function pump() {
       clip.duration = Math.min(result.duration, clip.meta.duration || result.duration);
       const target = pickTarget(clip.tracks, clip.duration);
       clip.targetId = target ? target.id : null;
-      autoCut(clip);
+      clip.trim = { start: 0, end: clip.duration };
       // holds and volumes on the wall, for the colour-keep filter; without the model it goes by colour alone
       clip.holds = clip.plate ? await findHolds(clip.plate).catch(() => null) : null;
       refreshKeep(clip);
@@ -149,12 +149,6 @@ const targetSamples = (clip) => {
   const tr = clip.tracks.find((t) => t.id === clip.targetId);
   return tr ? tr.samples : [];
 };
-
-function autoCut(clip) {
-  const climb = detectClimb(targetSamples(clip), clip.duration);
-  clip.trim = { start: climb.start, end: climb.end };
-  clip.climbFound = climb.found;
-}
 
 // What the colour-keep filter needs for a clip; redone when another person is picked.
 function refreshKeep(clip) {
@@ -347,7 +341,7 @@ function updateStageInfo() {
     const plain = clip.route && { white: '흰색', black: '검은색' }[clip.route.kind];
     parts.push(plain ? `${plain} 홀드 루트라 등반자만 색을 남깁니다` : '홀드 색을 찾지 못해 등반자만 색을 남깁니다');
   }
-  if (ready && !clip.climbFound) parts.push('등반 구간을 자동으로 찾지 못해 전체를 사용합니다');
+  if (ready && state.gray && clip.outlineProgress != null) parts.unshift(`등반자 윤곽 따는 중 ${Math.round(clip.outlineProgress * 100)}%`);
   if (clip.meta.hdr) parts.push('HDR 영상은 색이 다소 옅게 나올 수 있습니다');
   $('stageInfo').textContent = parts.join(' · ');
 }
@@ -925,14 +919,6 @@ function wire() {
   };
 
   $('playBtn').onclick = togglePlay;
-  $('autoCutBtn').onclick = () => {
-    const clip = activeClip();
-    if (!clip || clip.status !== 'ready') return;
-    autoCut(clip);
-    video.currentTime = clip.trim.start;
-    updateClipRow(clip);
-    updateStageInfo();
-  };
   $('fullCutBtn').onclick = () => {
     const clip = activeClip();
     if (!clip || clip.status !== 'ready') return;
@@ -976,7 +962,6 @@ function wire() {
     }
     if (best && best.id !== clip.targetId) {
       clip.targetId = best.id;
-      autoCut(clip);
       refreshKeep(clip);
       updateClipRow(clip);
       updateStageInfo();

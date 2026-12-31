@@ -49,7 +49,7 @@ The app's interface is in Korean.
 - **Formats**: Reels 9:16 (1080×1920), posts 4:5 (1080×1350), 3:4 (1080×1440), and 1:1 (1080×1080). Saved as H.264 MP4.
 - **Frame rate**: auto (60 fps when the source is 60 fps, otherwise 30), 30, or 60.
 - **Reels safe zone**: shows the parts of a reel that Instagram covers with the account name, caption, and buttons.
-- **Automatic trimming**: finds the part where the climber is off the ground and trims the rest. You can adjust it by hand.
+- **Trimming**: drag the start and end on the timeline to keep only the part you want.
 - **Beat sync**: analyzes the tempo of your music and fits clip lengths and cuts to the beat.
 - **Batch export**: add many videos and export each one in one go.
 - **Attempt compilation**: joins the selected videos in list order into one video, with an optional "attempt 1/3" label on each.
@@ -96,7 +96,7 @@ The Mac installer can only be built on a Mac. Pushing a tag such as `v0.2.0` mak
 ## Development
 
 ```
-npm test                                                  # unit tests: camera path, trimming, beats, tracking
+npm test                                                  # unit tests: camera path, beats, tracking, color keep
 npx electron scripts/dev/analyze.js <video> <result.json>  # dump tracking results and a check sheet
 DEV_PAGE=devgray npx electron scripts/dev/analyze.js <video> <result.json>  # black-and-white filter check sheet
 ```

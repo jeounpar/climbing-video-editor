@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildCameraPath, detectClimb, detectStyle, toRenderPlan, FORMATS } from '../src/shared/camera.mjs';
+import { buildCameraPath, detectStyle, toRenderPlan, FORMATS } from '../src/shared/camera.mjs';
 import { detectBeats, beatLength, snapToBeat } from '../src/shared/beats.mjs';
 import { Tracker, pickTarget, stitch } from '../src/shared/tracker.mjs';
 import { pickRouteHue, buildKeepMask, createMatte, climberWindowSize, climberWindowAt } from '../src/shared/colorkeep.mjs';
@@ -87,13 +87,6 @@ test('a slow pan moves the picture in steps smaller than one output pixel', () =
   let largest = 0;
   for (let i = 1; i < n; i++) largest = Math.max(largest, (cropTop(plan, i) - cropTop(plan, i - 1)) * scale);
   assert.ok(largest <= 0.75, `largest step ${largest} output pixels`);
-});
-
-test('climb detection finds the time off the ground', () => {
-  const climb = detectClimb(climberSamples(), 16);
-  assert.ok(climb.found);
-  assert.ok(climb.start > 1 && climb.start < 4.5, `start ${climb.start}`);
-  assert.ok(climb.end > 12.5 && climb.end <= 16, `end ${climb.end}`);
 });
 
 test('beat detection recovers tempo and phase of a click track', () => {

@@ -280,45 +280,6 @@ export function buildCameraPath(samples, opts) {
   return out;
 }
 
-const pct = (arr, p) => {
-  const s = [...arr].sort((a, b) => a - b);
-  return s[clamp(Math.round(p * (s.length - 1)), 0, s.length - 1)];
-};
-
-// Finds the part of the clip where the climber is off the ground.
-export function detectClimb(samples, duration, pad = { before: 1.5, after: 1.2 }) {
-  const whole = { start: 0, end: duration, found: false };
-  if (samples.length < 8) return whole;
-  const feet = samples.map((s) => s.y + s.h / 2);
-  const ground = pct(feet, 0.95);
-  const nearGround = samples.filter((s, i) => feet[i] > ground - 0.03).map((s) => s.h);
-  const body = pct(nearGround.length ? nearGround : samples.map((s) => s.h), 0.5);
-  const threshold = ground - 0.3 * body;
-  const runs = [];
-  let cur = null;
-  samples.forEach((s, i) => {
-    if (feet[i] < threshold) {
-      if (cur && s.t - cur.end < 1.5) cur.end = s.t;
-      else runs.push((cur = { start: s.t, end: s.t }));
-    }
-  });
-  const longest = runs.sort((a, b) => b.end - b.start - (a.end - a.start))[0];
-  if (!longest || longest.end - longest.start < 1.5) return whole;
-  // Widen the run to the moments the feet actually left and returned to the ground, so a slow
-  // or low start is not cut off.
-  const near = ground - 0.08 * body;
-  let a = samples.findIndex((p) => p.t >= longest.start);
-  let b = samples.length - 1;
-  while (b > 0 && samples[b].t > longest.end) b--;
-  while (a > 0 && feet[a - 1] < near && samples[a].t - samples[a - 1].t < 1.5) a--;
-  while (b < samples.length - 1 && feet[b + 1] < near && samples[b + 1].t - samples[b].t < 1.5) b++;
-  let start = Math.max(0, samples[a].t - pad.before);
-  let end = Math.min(duration, samples[b].t + pad.after);
-  if (start < 1) start = 0;
-  if (duration - end < 1) end = duration;
-  return { start, end, found: true };
-}
-
 const even = (v) => Math.max(2, Math.round(v / 2) * 2);
 
 // FFmpeg expression that reads values[n] for frame n and holds the last value after the end.

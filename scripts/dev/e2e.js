@@ -18,7 +18,8 @@ module.exports = async ({ win, app, allow }) => {
       if (st.every((s) => s === 'ready' || s.startsWith('error'))) { console.log('status', st); break; }
       await sleep(1000);
     }
-    console.log('clips', JSON.stringify(await js(`window.__climbcut.state.clips.map(c => ({ n: c.name, target: c.targetId, tracks: c.tracks.length, trim: c.trim, found: c.climbFound, d: c.duration }))`)));
+    console.log('clips', JSON.stringify(await js(`window.__climbcut.state.clips.map(c => ({ n: c.name, target: c.targetId, tracks: c.tracks.length, trim: c.trim, d: c.duration }))`)));
+    if (process.env.E2E_TRIM) await js(`(() => { const [start, end] = [${process.env.E2E_TRIM}]; for (const c of window.__climbcut.state.clips) c.trim = { start, end }; })()`);
     if (process.env.E2E_GRAY) {
       await js(`document.getElementById('gray').click()`);
       console.log('gray', JSON.stringify(await js(`window.__climbcut.state.clips.map(c => ({ n: c.name, holds: c.holds ? c.holds.length : null, route: c.route, hue: c.routeHue }))`)));
